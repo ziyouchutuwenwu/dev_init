@@ -1,0 +1,88 @@
+<Layouts.app flash={@flash}>
+  <div class="w-full min-h-screen px-4 sm:px-6 lg:px-8 py-5 bg-zinc-100">
+    <header class="mb-4 bg-white rounded-xl border border-zinc-200 shadow-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse"></div>
+        <h1 class="text-base sm:text-lg font-bold text-zinc-800 tracking-tight">视觉检测</h1>
+      </div>
+
+      <nav
+        id="live-session-nav"
+        class="flex items-center gap-1.5 bg-zinc-100 p-1 rounded-lg border border-zinc-200 text-xs"
+      >
+        <.link
+          navigate={~p"/"}
+          id="nav-monitor"
+          class="px-3.5 py-1.5 rounded-md font-bold text-white bg-zinc-800 shadow-xs transition-all"
+        >
+          监控
+        </.link>
+        <.link
+          navigate={~p"/config"}
+          id="nav-config"
+          class="px-3.5 py-1.5 rounded-md font-semibold text-zinc-600 hover:text-zinc-900 hover:bg-white/80 transition-all"
+        >
+          配置
+        </.link>
+      </nav>
+    </header>
+
+    <div
+      id="global-feedback-toast"
+      class="hidden fixed top-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl shadow-lg border text-xs font-semibold tracking-wide transition-all pointer-events-none"
+    >
+    </div>
+
+    <div id="monitor-view-container">
+      <div class="mb-4 bg-white rounded-xl border border-zinc-200 shadow-sm p-3 flex items-center justify-end gap-2 text-xs">
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id="btn-connect-all"
+            class="rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer shadow-sm"
+          >
+            全部连接
+          </button>
+          <button
+            type="button"
+            id="btn-disconnect-all"
+            class="rounded-lg border border-zinc-300 bg-white hover:bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-zinc-700 transition-colors cursor-pointer shadow-sm"
+          >
+            全部断开
+          </button>
+        </div>
+      </div>
+
+      <div
+        id="stream-cards-grid"
+        class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+        data-gateway-url={@gateway_url}
+        data-selected-classes={Jason.encode!(@selected_classes)}
+      >
+        <%= for {stream, idx} <- Enum.with_index(@stream_list) do %>
+          <% stream_classes =
+               case Jason.decode(stream.zone_config || "{}") do
+                 {:ok, %{"target_classes" => tc}} when is_list(tc) -> tc
+                 _ -> Web.ModelLoader.default_classes_for_model(stream.model || Web.ModelLoader.first_model_id())
+               end
+          %>
+          <WebWeb.PlayerComponent.stream_card
+            id={stream.stream_id}
+            title={stream.title || "通道 #{idx + 1}: #{stream.stream_id}"}
+            enabled={stream.enabled}
+            model={stream.model || Web.ModelLoader.first_model_id()}
+            default_url={
+              if is_binary(@gateway_url) and String.trim(@gateway_url) != "" do
+                "#{String.trim_trailing(String.trim(@gateway_url), "/")}/api/webrtc/#{stream.stream_id}"
+              else
+                ""
+              end
+            }
+            zone_config={stream.zone_config}
+            selected_classes={stream_classes}
+          />
+        <% end %>
+      </div>
+    </div>
+  </div>
+</Layouts.app>
