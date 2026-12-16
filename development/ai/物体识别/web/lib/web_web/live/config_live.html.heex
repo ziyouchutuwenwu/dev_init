@@ -115,6 +115,7 @@
                     <th class="py-2.5 px-3 w-56">检测类型</th>
                     <th class="py-2.5 px-3 w-28 text-center" title="开启或关闭该通道的AI目标与事件检测">启用检测</th>
                     <th class="py-2.5 px-3 w-32 text-center">检测种类</th>
+                    <th class="py-2.5 px-3 w-32 text-center">PLC 通知</th>
                     <th class="py-2.5 px-3 w-20 text-center">操作</th>
                   </tr>
                 </thead>
@@ -178,6 +179,9 @@
                             name={"streams[#{idx}][enabled]"}
                             value="true"
                             checked={stream.enabled}
+                            phx-click="toggle_stream_enabled"
+                            phx-value-index={idx}
+                            phx-value-enabled={to_string(!stream.enabled)}
                             class="sr-only peer"
                           />
                           <div class="relative w-9 h-5 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
@@ -188,16 +192,37 @@
                           type="button"
                           phx-click="select_stream_to_config"
                           phx-value-index={idx}
+                          phx-value-panel="classes"
                           class={"inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold transition-all cursor-pointer " <>
-                            if(is_current,
+                            if(is_current and Map.get(assigns, :active_panel, :classes) == :classes,
                               do: "bg-blue-600 text-white shadow-xs",
                               else: "bg-zinc-100 text-zinc-700 hover:bg-blue-50 hover:text-blue-700 border border-zinc-200"
                             )}
                         >
                           <span>配置类别</span>
-                          <span class={"text-[10px] px-1 rounded " <> if(is_current, do: "bg-blue-700", else: "bg-zinc-200")}>
+                          <span class={"text-[10px] px-1 rounded " <> if(is_current and Map.get(assigns, :active_panel, :classes) == :classes, do: "bg-blue-700", else: "bg-zinc-200")}>
                             {length(stream.selected_classes || [])}项
                           </span>
+                        </button>
+                      </td>
+                      <td class="py-3 px-3 text-center">
+                        <%
+                          row_plc = stream[:plc] || stream["plc"] || %{}
+                          row_plc_on = Map.get(row_plc, :enabled, Map.get(row_plc, "enabled", false)) in [true, "true"]
+                        %>
+                        <button
+                          type="button"
+                          phx-click="select_stream_to_config"
+                          phx-value-index={idx}
+                          phx-value-panel="plc"
+                          class={"inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold transition-all cursor-pointer " <>
+                            if(is_current and Map.get(assigns, :active_panel) == :plc,
+                              do: "bg-blue-600 text-white shadow-xs",
+                              else: "bg-zinc-100 text-zinc-700 hover:bg-blue-50 hover:text-blue-700 border border-zinc-200"
+                            )}
+                        >
+                          <span class={"w-1.5 h-1.5 rounded-full " <> if(row_plc_on, do: "bg-emerald-500", else: "bg-zinc-400")}></span>
+                          <span>配置 PLC</span>
                         </button>
                       </td>
                       <td class="py-3 px-3 text-center">
@@ -222,6 +247,525 @@
         <%= if is_integer(@current_stream_idx) and @current_stream_idx < length(@config_streams) do %>
           <% current_stream = Enum.at(@config_streams, @current_stream_idx) %>
           <% current_model_meta = Web.ModelLoader.get_model(@active_model) %>
+          <%
+            plc_cfg =
+              (current_stream[:plc] || current_stream["plc"] || %{})
+            plc_enabled =
+              Map.get(plc_cfg, :enabled, Map.get(plc_cfg, "enabled", false)) in [true, "true"]
+            raw_plc_protocol =
+              to_string(Map.get(plc_cfg, :protocol, Map.get(plc_cfg, "protocol", "none")) || "none")
+            plc_protocol =
+              if(plc_enabled and raw_plc_protocol not in ["", "none"], do: raw_plc_protocol, else: "none")
+            plc_ip = Map.get(plc_cfg, :ip, Map.get(plc_cfg, "ip", "192.168.88.20"))
+            plc_port = Map.get(plc_cfg, :port, Map.get(plc_cfg, "port", ""))
+            plc_write_value = Map.get(plc_cfg, :write_value, Map.get(plc_cfg, "write_value", "1"))
+            active_panel = Map.get(assigns, :active_panel, :classes)
+          %>
+          <%= if active_panel in [:plc, :all] do %>
+          <div
+            id={"plc-notify-panel-#{@current_stream_idx}"}
+            phx-update="ignore"
+            class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
+          >
+            <div class="px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <span data-plc-status-dot class={"w-2.5 h-2.5 rounded-full " <> if(plc_enabled, do: "bg-emerald-600", else: "bg-zinc-400")}></span>
+                <h2 class="text-sm sm:text-base font-bold text-zinc-800">
+                  通道 <span class="text-blue-700 font-mono">{current_stream.stream_id}</span> · PLC 通知配置
+                </h2>
+                <span class="text-[11px] text-zinc-500 hidden sm:inline">
+                  检测到目标后自动向指定 PLC 点位写入通知信号
+                </span>
+              </div>
+
+              <input
+                type="hidden"
+                data-plc-enabled-input
+                name={"streams[#{@current_stream_idx}][plc][enabled]"}
+                value={if(plc_protocol != "none", do: "true", else: "false")}
+              />
+            </div>
+
+            <div class="p-5 space-y-4 text-xs">
+              <div class="flex flex-col lg:flex-row lg:items-end gap-3">
+                <div class="w-full lg:w-56 shrink-0">
+                  <label class="block text-zinc-600 font-bold mb-1">PLC 型号 / 协议</label>
+                  <select
+                    name={"streams[#{@current_stream_idx}][plc][protocol]"}
+                    onchange="
+                      const panel = this.closest('[id^=plc-notify-panel-]');
+                      const val = this.value;
+                      const enabled = val !== 'none';
+                      const enabledInput = panel.querySelector('[data-plc-enabled-input]');
+                      if (enabledInput) enabledInput.value = enabled ? 'true' : 'false';
+                      const statusDot = panel.querySelector('[data-plc-status-dot]');
+                      if (statusDot) {
+                        statusDot.classList.toggle('bg-emerald-600', enabled);
+                        statusDot.classList.toggle('bg-zinc-400', !enabled);
+                      }
+                      const configBox = panel.querySelector('[data-plc-config-box]');
+                      if (configBox) configBox.classList.toggle('hidden', !enabled);
+                      panel.querySelectorAll('[data-plc-section]').forEach(el => {
+                        const active = enabled && el.dataset.plcSection === val;
+                        el.classList.toggle('hidden', !active);
+                        el.querySelectorAll('input, select').forEach(input => {
+                          input.disabled = !active;
+                        });
+                      });
+                      panel.querySelectorAll('[data-plc-note]').forEach(el => {
+                        el.classList.toggle('hidden', el.dataset.plcNote !== val);
+                      });
+                    "
+                    class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white shadow-inner focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                  >
+                    <option value="none" selected={plc_protocol == "none"}>不启用</option>
+                    <option value="s7" selected={plc_protocol == "s7"}>西门子 S7</option>
+                    <option value="modbus_tcp" selected={plc_protocol == "modbus_tcp"}>Modbus TCP</option>
+                    <option value="modbus_rtu" selected={plc_protocol == "modbus_rtu"}>Modbus RTU</option>
+                    <option value="fins" selected={plc_protocol == "fins"}>欧姆龙 FINS</option>
+                    <option value="ethernet_ip" selected={plc_protocol == "ethernet_ip"}>EtherNet/IP</option>
+                  </select>
+                </div>
+
+                <div class="flex-1 min-w-0">
+                  <div data-plc-note="none" class={"rounded-md border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-600 leading-relaxed " <> if(plc_protocol == "none", do: "", else: "hidden")}>
+                    当前未启用 PLC 通知；如需在触发告警时向 PLC 写入信号，请在左侧选择对应 PLC 型号/协议并配置参数后点击“应用”。
+                  </div>
+                  <div data-plc-note="s7" class={"rounded-md border border-amber-200 bg-amber-50/80 px-3 py-1.5 text-[11px] text-amber-900 leading-relaxed " <> if(plc_protocol == "s7", do: "", else: "hidden")}>
+                    <span class="font-bold">注意：</span>对接 S7-1200 / S7-1500 时，需在 TIA Portal 中勾选“允许来自远程对象的 PUT/GET 通信访问”，并且使用的 DB 块要取消勾选“优化的块访问（Optimized block access）”，否则偏移量对不上也写不进去。
+                  </div>
+                  <div data-plc-note="modbus_tcp" class={"rounded-md border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] text-blue-900 leading-relaxed " <> if(plc_protocol == "modbus_tcp", do: "", else: "hidden")}>
+                    <span class="font-bold">提示：</span>请确认 PLC 已启用 Modbus TCP 服务（默认端口 502），并核对从站号（Slave ID）及目标线圈/保持寄存器起始地址。
+                  </div>
+                  <div data-plc-note="modbus_rtu" class={"rounded-md border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] text-blue-900 leading-relaxed " <> if(plc_protocol == "modbus_rtu", do: "", else: "hidden")}>
+                    <span class="font-bold">提示：</span>请确认 RS485 总线接线（A/B）及串口参数（波特率、校验位，常规设备默认 None 无校验）与从站一致；同一总线下多个设备需配置不同从站号。
+                  </div>
+                  <div data-plc-note="fins" class={"rounded-md border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] text-blue-900 leading-relaxed " <> if(plc_protocol == "fins", do: "", else: "hidden")}>
+                    <span class="font-bold">提示：</span>请在欧姆龙 PLC 中启用 FINS/UDP（默认 9600）或 FINS/TCP 服务，外部上位机写入通常使用 D 区（DM）或空闲 CIO/W 点位。
+                  </div>
+                  <div data-plc-note="ethernet_ip" class={"rounded-md border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-[11px] text-blue-900 leading-relaxed " <> if(plc_protocol == "ethernet_ip", do: "", else: "hidden")}>
+                    <span class="font-bold">提示：</span>ControlLogix / CompactLogix 需填写路由路径（如 1,0），Micro800 / 欧姆龙 NX·NJ 可留空。
+                  </div>
+                </div>
+              </div>
+
+              <div data-plc-config-box class={"rounded-lg border border-zinc-200 bg-zinc-50/70 p-4 " <> if(plc_protocol == "none", do: "hidden", else: "")}>
+                <%!-- 西门子 S7: IP -> Rack -> Slot -> DB -> Offset -> 数据类型 -> 写入值 --%>
+                <div data-plc-section="s7" class={"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 " <> if(plc_protocol == "s7", do: "", else: "hidden")}>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">IP 地址</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][ip]"}
+                      value={plc_ip}
+                      disabled={plc_protocol != "s7"}
+                      placeholder="192.168.88.20"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">机架号 (Rack)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      name={"streams[#{@current_stream_idx}][plc][rack]"}
+                      value={Map.get(plc_cfg, :rack, Map.get(plc_cfg, "rack", "0"))}
+                      disabled={plc_protocol != "s7"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">槽号 (Slot)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      name={"streams[#{@current_stream_idx}][plc][slot]"}
+                      value={Map.get(plc_cfg, :slot, Map.get(plc_cfg, "slot", "1"))}
+                      disabled={plc_protocol != "s7"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">DB 号</label>
+                    <input
+                      type="number"
+                      min="1"
+                      name={"streams[#{@current_stream_idx}][plc][db_number]"}
+                      value={Map.get(plc_cfg, :db_number, Map.get(plc_cfg, "db_number", "1"))}
+                      disabled={plc_protocol != "s7"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">偏移量 (Offset)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      name={"streams[#{@current_stream_idx}][plc][start]"}
+                      value={Map.get(plc_cfg, :start, Map.get(plc_cfg, "start", "0"))}
+                      disabled={plc_protocol != "s7"}
+                      placeholder="0"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">数据类型</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][data_type]"}
+                      disabled={plc_protocol != "s7"}
+                      class="w-full rounded-md border border-zinc-300 px-2 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    >
+                      <% s7_dt = to_string(Map.get(plc_cfg, :data_type, Map.get(plc_cfg, "data_type", "byte")) || "byte") %>
+                      <option value="byte" selected={s7_dt == "byte"}>BYTE</option>
+                      <option value="word" selected={s7_dt == "word"}>WORD</option>
+                      <option value="dword" selected={s7_dt == "dword"}>DWORD</option>
+                      <option value="real" selected={s7_dt == "real"}>REAL</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入数据</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][write_value]"}
+                      value={plc_write_value}
+                      disabled={plc_protocol != "s7"}
+                      placeholder="1"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <%!-- Modbus TCP: IP -> 端口 -> Slave ID -> 写入对象 -> 起始地址 -> 写入数据 --%>
+                <div data-plc-section="modbus_tcp" class={"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 " <> if(plc_protocol == "modbus_tcp", do: "", else: "hidden")}>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">IP 地址</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][ip]"}
+                      value={plc_ip}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      placeholder="192.168.88.20"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">端口 (Port)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="65535"
+                      name={"streams[#{@current_stream_idx}][plc][port]"}
+                      value={if raw_plc_protocol == "modbus_tcp" and plc_port != "", do: plc_port, else: "502"}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      placeholder="502"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">从站号 (Slave ID)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="247"
+                      name={"streams[#{@current_stream_idx}][plc][slave_id]"}
+                      value={Map.get(plc_cfg, :slave_id, Map.get(plc_cfg, "slave_id", "1"))}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入对象</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][target_type]"}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% mb_type = to_string(Map.get(plc_cfg, :target_type, Map.get(plc_cfg, "target_type", "holding_register")) || "holding_register") %>
+                      <option value="holding_register" selected={mb_type == "holding_register"}>保持寄存器 (FC6/FC16)</option>
+                      <option value="coil" selected={mb_type == "coil"}>线圈 (FC5/FC15)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">起始地址 (Address)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      name={"streams[#{@current_stream_idx}][plc][address]"}
+                      value={Map.get(plc_cfg, :address, Map.get(plc_cfg, "address", "0"))}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      placeholder="0"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入数据</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][write_value]"}
+                      value={plc_write_value}
+                      disabled={plc_protocol != "modbus_tcp"}
+                      placeholder="1"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <%!-- Modbus RTU: 串口 -> 波特率 -> 校验位 -> Slave ID -> 写入对象 -> 起始地址 -> 写入数据 --%>
+                <div data-plc-section="modbus_rtu" class={"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 " <> if(plc_protocol == "modbus_rtu", do: "", else: "hidden")}>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">串口设备</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][serial_port]"}
+                      value={Map.get(plc_cfg, :serial_port, Map.get(plc_cfg, "serial_port", "/dev/ttyUSB0"))}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      placeholder="/dev/ttyUSB0"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">波特率</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][baudrate]"}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    >
+                      <% baud = to_string(Map.get(plc_cfg, :baudrate, Map.get(plc_cfg, "baudrate", "9600")) || "9600") %>
+                      <option value="9600" selected={baud == "9600"}>9600</option>
+                      <option value="19200" selected={baud == "19200"}>19200</option>
+                      <option value="38400" selected={baud == "38400"}>38400</option>
+                      <option value="115200" selected={baud == "115200"}>115200</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">校验位</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][parity]"}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs text-zinc-800 bg-white"
+                    >
+                      <% parity = to_string(Map.get(plc_cfg, :parity, Map.get(plc_cfg, "parity", "none")) || "none") %>
+                      <option value="none" selected={parity == "none"}>None (无)</option>
+                      <option value="even" selected={parity == "even"}>Even (偶)</option>
+                      <option value="odd" selected={parity == "odd"}>Odd (奇)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">从站号 (Slave ID)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="247"
+                      name={"streams[#{@current_stream_idx}][plc][slave_id]"}
+                      value={Map.get(plc_cfg, :slave_id, Map.get(plc_cfg, "slave_id", "1"))}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入对象</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][target_type]"}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% rtu_type = to_string(Map.get(plc_cfg, :target_type, Map.get(plc_cfg, "target_type", "holding_register")) || "holding_register") %>
+                      <option value="holding_register" selected={rtu_type == "holding_register"}>保持寄存器 (FC6/FC16)</option>
+                      <option value="coil" selected={rtu_type == "coil"}>线圈 (FC5/FC15)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">起始地址</label>
+                    <input
+                      type="number"
+                      min="0"
+                      name={"streams[#{@current_stream_idx}][plc][address]"}
+                      value={Map.get(plc_cfg, :address, Map.get(plc_cfg, "address", "0"))}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      placeholder="0"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入数据</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][write_value]"}
+                      value={plc_write_value}
+                      disabled={plc_protocol != "modbus_rtu"}
+                      placeholder="1"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <%!-- 欧姆龙 FINS: IP -> 端口 -> 传输方式 -> 地址 -> 数据类型 -> 写入数据 --%>
+                <div data-plc-section="fins" class={"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 " <> if(plc_protocol == "fins", do: "", else: "hidden")}>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">IP 地址</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][ip]"}
+                      value={plc_ip}
+                      disabled={plc_protocol != "fins"}
+                      placeholder="192.168.88.20"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">端口 (Port)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="65535"
+                      name={"streams[#{@current_stream_idx}][plc][port]"}
+                      value={if raw_plc_protocol == "fins" and plc_port != "", do: plc_port, else: "9600"}
+                      disabled={plc_protocol != "fins"}
+                      placeholder="9600"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">传输方式</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][transport]"}
+                      disabled={plc_protocol != "fins"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% fins_tr = to_string(Map.get(plc_cfg, :transport, Map.get(plc_cfg, "transport", "udp")) || "udp") %>
+                      <option value="udp" selected={fins_tr == "udp"}>FINS/UDP</option>
+                      <option value="tcp" selected={fins_tr == "tcp"}>FINS/TCP</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">内存区 / 地址</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][address]"}
+                      value={Map.get(plc_cfg, :address, Map.get(plc_cfg, "address", "D0"))}
+                      disabled={plc_protocol != "fins"}
+                      placeholder="如 D0、CIO0.00"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">数据类型</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][data_type]"}
+                      disabled={plc_protocol != "fins"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% fins_dt = to_string(Map.get(plc_cfg, :data_type, Map.get(plc_cfg, "data_type", "word")) || "word") %>
+                      <option value="word" selected={fins_dt == "word"}>WORD (字)</option>
+                      <option value="bool" selected={fins_dt == "bool"}>BOOL (位)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入数据</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][write_value]"}
+                      value={plc_write_value}
+                      disabled={plc_protocol != "fins"}
+                      placeholder="1"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                </div>
+
+                <%!-- EtherNet/IP: IP -> 端口 -> 控制器系列 -> 路由路径 -> Tag -> 类型 -> 写入数据 --%>
+                <div data-plc-section="ethernet_ip" class={"grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 " <> if(plc_protocol == "ethernet_ip", do: "", else: "hidden")}>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">IP 地址</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][ip]"}
+                      value={plc_ip}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      placeholder="192.168.88.20"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">端口 (Port)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="65535"
+                      name={"streams[#{@current_stream_idx}][plc][port]"}
+                      value={if raw_plc_protocol == "ethernet_ip" and plc_port != "", do: plc_port, else: "44818"}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      placeholder="44818"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">控制器系列</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][plc_model]"}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% eip_model = to_string(Map.get(plc_cfg, :plc_model, Map.get(plc_cfg, "plc_model", "controllogix")) || "controllogix") %>
+                      <option value="controllogix" selected={eip_model == "controllogix"}>ControlLogix</option>
+                      <option value="micro800" selected={eip_model == "micro800"}>Micro800</option>
+                      <option value="omron" selected={eip_model == "omron"}>Omron NX/NJ</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">路由路径</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][route_path]"}
+                      value={Map.get(plc_cfg, :route_path, Map.get(plc_cfg, "route_path", "1,0"))}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      placeholder="1,0"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">Tag 名称</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][tag_name]"}
+                      value={Map.get(plc_cfg, :tag_name, Map.get(plc_cfg, "tag_name", "TestInt"))}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      placeholder="TestInt"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">数据类型</label>
+                    <select
+                      name={"streams[#{@current_stream_idx}][plc][data_type]"}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs font-semibold text-zinc-800 bg-white"
+                    >
+                      <% eip_dt = to_string(Map.get(plc_cfg, :data_type, Map.get(plc_cfg, "data_type", "dint")) || "dint") %>
+                      <option value="dint" selected={eip_dt == "dint"}>DINT</option>
+                      <option value="int" selected={eip_dt == "int"}>INT</option>
+                      <option value="sint" selected={eip_dt == "sint"}>SINT</option>
+                      <option value="real" selected={eip_dt == "real"}>REAL</option>
+                      <option value="bool" selected={eip_dt == "bool"}>BOOL</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-zinc-600 font-bold mb-1">写入数据</label>
+                    <input
+                      type="text"
+                      name={"streams[#{@current_stream_idx}][plc][write_value]"}
+                      value={plc_write_value}
+                      disabled={plc_protocol != "ethernet_ip"}
+                      placeholder="1"
+                      class="w-full rounded-md border border-zinc-300 px-2.5 py-1.5 font-mono text-xs text-zinc-800 bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <% end %>
+          <%= if active_panel in [:classes, :all] do %>
           <div
             id="industrial-classes-panel"
           class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
@@ -432,6 +976,7 @@
             <% end %>
           </div>
         </div>
+        <% end %>
         <% else %>
           <div
             id="industrial-classes-panel"
@@ -443,8 +988,8 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
                 </svg>
               </div>
-              <span class="text-sm font-semibold text-zinc-700">未选择要配置类别的通道</span>
-              <span class="text-xs text-zinc-400 mt-1 max-w-sm">请点击上方通道列表中对应行的【配置类别】按钮，即可在此处精细化勾选或检索该通道启用的检测种类</span>
+              <span class="text-sm font-semibold text-zinc-700">未选择要配置的通道</span>
+              <span class="text-xs text-zinc-400 mt-1 max-w-md">请点击上方通道列表中对应行的【配置类别】或【配置 PLC】按钮，即可在此处进行配置</span>
             </div>
           </div>
         <% end %>

@@ -1,5 +1,6 @@
 defmodule WebWeb.ConfigLive do
   use WebWeb, :live_view
+  require Logger
 
   alias Web.Orm.Query.Settings
   alias Web.Orm.Query.Streams
@@ -23,11 +24,13 @@ defmodule WebWeb.ConfigLive do
               stream_id: "stream_1",
               rtsp_url: "rtsp://192.168.88.20:8554/live",
               title: "通道 1: stream_1",
-              enabled: true,
+              enabled: false,
               position: 1,
               model: first_id,
               selected_classes: Web.ModelLoader.default_classes_for_model(first_id),
-              zone_config: nil
+              zone_config: nil,
+              plc: %{},
+              plc_config: nil
             }
           ]
 
@@ -50,24 +53,27 @@ defmodule WebWeb.ConfigLive do
       |> assign(:alert_timeout_sec, Settings.get_alert_timeout_sec() || "3")
       |> assign(:config_streams, streams)
       |> assign(:current_stream_idx, current_idx)
+      |> assign(:active_panel, :classes)
       |> assign(:all_models, all_models)
       |> assign(:active_model, active_model)
       |> assign(:all_classes, all_classes)
       |> assign(:selected_classes, selected_classes)
       |> assign(:class_search, "")
       |> assign(:matched_class_ids, MapSet.new())
+      |> assign(:flash_timer, nil)
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_event("select_stream_to_config", %{"index" => idx_str}, socket) do
+  def handle_event("select_stream_to_config", %{"index" => idx_str} = params, socket) do
     idx =
       case Integer.parse(idx_str) do
         {n, _} -> max(0, min(n, length(socket.assigns.config_streams) - 1))
         _ -> 0
       end
 
+    active_panel = if(params["panel"] == "plc", do: :plc, else: :classes)
     stream = Enum.at(socket.assigns.config_streams, idx)
     model = (stream && stream.model) || ""
     classes = Web.ModelLoader.classes_for_model(model)
@@ -77,10 +83,39 @@ defmodule WebWeb.ConfigLive do
     {:noreply,
      socket
      |> assign(:current_stream_idx, idx)
+     |> assign(:active_panel, active_panel)
      |> assign(:active_model, model)
      |> assign(:all_classes, classes)
      |> assign(:selected_classes, selected)
      |> assign(:matched_class_ids, matched)}
+  end
+
+  @impl true
+  def handle_event("toggle_stream_enabled", %{"index" => idx_str, "enabled" => enabled_str}, socket) do
+    new_enabled = enabled_str in [true, "true"]
+
+    case Integer.parse(to_string(idx_str)) do
+      {idx, _} when idx >= 0 and idx < length(socket.assigns.config_streams) ->
+        updated_streams =
+          List.update_at(socket.assigns.config_streams, idx, fn s ->
+            stream_id = s[:stream_id] || s["stream_id"]
+
+            if is_binary(stream_id) and stream_id != "" do
+              case Streams.update_stream_enabled(stream_id, new_enabled) do
+                {:ok, _} -> :ok
+                {:error, :not_found} -> :ok
+                {:error, reason} -> Logger.warning("[config] 更新通道 [#{stream_id}] enabled 失败: #{inspect(reason)}")
+              end
+            end
+
+            Map.put(s, :enabled, new_enabled)
+          end)
+
+        {:noreply, assign(socket, :config_streams, updated_streams)}
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   @impl true
@@ -279,12 +314,14 @@ defmodule WebWeb.ConfigLive do
       stream_id: new_id,
       rtsp_url: "rtsp://192.168.88.20:8554/live",
       title: "通道 #{next_idx}: #{new_id}",
-      enabled: true,
+      enabled: false,
       position: next_idx,
       model: Web.ModelLoader.first_model_id(),
       selected_classes: Web.ModelLoader.default_classes_for_model(Web.ModelLoader.first_model_id()),
       target_cooldowns: %{},
-      zone_config: nil
+      zone_config: nil,
+      plc: %{},
+      plc_config: nil
     }
 
     updated_streams = current_streams ++ [new_stream]
@@ -453,10 +490,12 @@ defmodule WebWeb.ConfigLive do
             |> Map.put(:selected_classes, classes_for_this)
             |> Map.put(:target_cooldowns, cooldowns_for_this)
             |> Map.put(:zone_config, new_zone)
+            |> Map.put(:plc_config, encode_plc_config(s[:plc] || s["plc"], s[:plc_config] || s["plc_config"]))
           end)
 
         case Streams.replace_all_streams(updated_streams) do
           {:ok, saved_streams} ->
+            Web.Plc.sync_channels(saved_streams)
             pid = self()
 
             Task.start(fn ->
@@ -504,6 +543,7 @@ defmodule WebWeb.ConfigLive do
              |> assign(:alert_timeout_sec, alert_timeout_sec)
              |> assign(:config_streams, normalized_saved)
              |> assign(:current_stream_idx, current_idx)
+             |> assign(:active_panel, socket.assigns[:active_panel] || :classes)
              |> assign(:active_model, active_model)
              |> assign(:all_classes, classes)
              |> assign(:selected_classes, selected_classes)
@@ -518,18 +558,30 @@ defmodule WebWeb.ConfigLive do
 
   @impl true
   def handle_event("update_class_cooldown", params, socket) do
-    class_id = params["class_id"]
-    val = params["value"]
+    class_id =
+      params["class_id"] ||
+        case params["_target"] do
+          ["class_cooldowns", id] -> id
+          ["config", "class_cooldowns", id] -> id
+          _ -> nil
+        end
+
+    val =
+      params["value"] ||
+        (is_binary(class_id) && get_in(params, ["class_cooldowns", class_id])) ||
+        (is_binary(class_id) && get_in(params, ["config", "class_cooldowns", class_id]))
+
     idx = socket.assigns.current_stream_idx
 
-    if class_id && is_integer(idx) and idx < length(socket.assigns.config_streams) do
+    if is_binary(class_id) and class_id != "" and not is_nil(val) and is_integer(idx) and idx >= 0 and
+         idx < length(socket.assigns.config_streams) do
       stream = Enum.at(socket.assigns.config_streams, idx)
       current_cooldowns = stream[:target_cooldowns] || %{}
 
       parsed_sec =
-        case Integer.parse(to_string(val)) do
+        case Integer.parse(String.trim(to_string(val))) do
           {n, _} when n >= 0 -> n
-          _ -> 0
+          _ -> Map.get(current_cooldowns, class_id, Map.get(current_cooldowns, to_string(class_id), 1))
         end
 
       updated_cooldowns = Map.put(current_cooldowns, class_id, parsed_sec)
@@ -601,20 +653,27 @@ defmodule WebWeb.ConfigLive do
 
   @impl true
   def handle_info({:gateway_sync_result, {:ok, _}}, socket) do
-    Process.send_after(self(), :clear_flash, 2500)
-    {:noreply, put_flash(socket, :info, "应用成功")}
+    {:noreply, schedule_clear_flash(socket, 2500) |> put_flash(:info, "应用成功")}
   end
 
   def handle_info({:gateway_sync_result, {:error, sync_err}}, socket) do
-    Process.send_after(self(), :clear_flash, 4000)
-    {:noreply, put_flash(socket, :error, "同步失败: #{sync_err}")}
+    {:noreply, schedule_clear_flash(socket, 4000) |> put_flash(:error, "同步失败: #{sync_err}")}
   end
 
   def handle_info(:clear_flash, socket) do
-    {:noreply, clear_flash(socket)}
+    {:noreply, socket |> assign(:flash_timer, nil) |> clear_flash()}
   end
 
   def handle_info(_msg, socket), do: {:noreply, socket}
+
+  defp schedule_clear_flash(socket, ms) do
+    if timer = socket.assigns[:flash_timer] do
+      Process.cancel_timer(timer)
+    end
+
+    timer = Process.send_after(self(), :clear_flash, ms)
+    assign(socket, :flash_timer, timer)
+  end
 
   defp validate_streams([]), do: {:error, "请至少保留一路流"}
 
@@ -637,7 +696,10 @@ defmodule WebWeb.ConfigLive do
           {:halt, {:error, "rtsp 流地址不能为空"}}
 
         true ->
-          {:cont, {MapSet.put(seen, id), :ok}}
+          case validate_stream_plc(id, stream) do
+            :ok -> {:cont, {MapSet.put(seen, id), :ok}}
+            {:error, reason} -> {:halt, {:error, reason}}
+          end
       end
     end)
     |> case do
@@ -645,6 +707,49 @@ defmodule WebWeb.ConfigLive do
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp validate_stream_plc(id, stream) do
+    plc = stream[:plc] || stream["plc"] || %{}
+    enabled = Map.get(plc, :enabled, Map.get(plc, "enabled", false)) in [true, "true"]
+    protocol = to_string(Map.get(plc, :protocol, Map.get(plc, "protocol", "")) || "")
+
+    if enabled and protocol == "s7" do
+      data_type = to_string(Map.get(plc, :data_type, Map.get(plc, "data_type", "byte")) || "byte")
+      raw_val = to_string(Map.get(plc, :write_value, Map.get(plc, "write_value", "")) || "") |> String.trim()
+      validate_s7_write_value(id, data_type, raw_val)
+    else
+      :ok
+    end
+  end
+
+  defp validate_s7_write_value(id, "real", raw_val) do
+    case Float.parse(raw_val) do
+      {_, ""} -> :ok
+      _ -> {:error, "通道 [#{id}] S7 real 写入值 [#{raw_val}] 必须为有效数字"}
+    end
+  end
+
+  defp validate_s7_write_value(id, data_type, raw_val) when data_type in ["byte", "word", "dword"] do
+    {min_v, max_v} =
+      case data_type do
+        "byte" -> {0, 255}
+        "word" -> {0, 65_535}
+        "dword" -> {0, 4_294_967_295}
+      end
+
+    case Integer.parse(raw_val) do
+      {n, ""} when n >= min_v and n <= max_v ->
+        :ok
+
+      {n, ""} ->
+        {:error, "通道 [#{id}] S7 #{data_type} 写入值 [#{n}] 超出范围（允许 #{min_v}~#{max_v}）"}
+
+      _ ->
+        {:error, "通道 [#{id}] S7 #{data_type} 写入值 [#{raw_val}] 必须为 #{min_v}~#{max_v} 的整数"}
+    end
+  end
+
+  defp validate_s7_write_value(_id, _other, _raw_val), do: :ok
 
   defp parse_streams(nil, current), do: current
 
@@ -702,12 +807,25 @@ defmodule WebWeb.ConfigLive do
             orig[:enabled] not in [false, "false", 0, "0"]
 
           true ->
-            true
+            false
         end
 
       pos = orig[:position] || orig["position"] || (idx + 1)
       title = orig[:title] || orig["title"] || "通道 #{pos}: #{stream_id}"
       zone = orig[:zone_config] || orig["zone_config"]
+
+      {plc, plc_config} =
+        case attrs["plc"] || attrs[:plc] do
+          plc_map when is_map(plc_map) ->
+            normalized_plc = normalize_plc_map(plc_map)
+            {normalized_plc, Jason.encode!(normalized_plc)}
+
+          _ ->
+            orig_plc = orig[:plc] || orig["plc"] || decode_plc_config(orig[:plc_config] || orig["plc_config"])
+            orig_plc_cfg = orig[:plc_config] || orig["plc_config"]
+            {orig_plc, orig_plc_cfg}
+        end
+
       target_cooldowns =
         cond do
           orig[:target_cooldowns] && is_map(orig[:target_cooldowns]) -> orig[:target_cooldowns]
@@ -729,7 +847,9 @@ defmodule WebWeb.ConfigLive do
         model: to_string(new_model),
         selected_classes: selected_classes,
         target_cooldowns: target_cooldowns,
-        zone_config: zone
+        zone_config: zone,
+        plc: plc,
+        plc_config: plc_config
       }
     end)
   end
@@ -763,7 +883,9 @@ defmodule WebWeb.ConfigLive do
       model: model,
       selected_classes: selected_classes,
       target_cooldowns: target_cooldowns,
-      zone_config: s.zone_config
+      zone_config: s.zone_config,
+      plc: decode_plc_config(s.plc_config),
+      plc_config: s.plc_config
     }
   end
 
@@ -789,7 +911,7 @@ defmodule WebWeb.ConfigLive do
     pos = Map.get(map, "position") || Map.get(map, :position) || 1
     title = Map.get(map, "title") || Map.get(map, :title) || "通道: #{id}"
     raw_model = Map.get(map, "model") || Map.get(map, :model) || ""
-    model = to_string(raw_model || "")
+    model = to_string(raw_model)
 
     enabled =
       cond do
@@ -846,6 +968,9 @@ defmodule WebWeb.ConfigLive do
           %{}
       end
 
+    plc_config = Map.get(map, :plc_config) || Map.get(map, "plc_config")
+    plc = Map.get(map, :plc) || Map.get(map, "plc") || decode_plc_config(plc_config)
+
     %{
       stream_id: to_string(id),
       rtsp_url: to_string(url),
@@ -855,9 +980,43 @@ defmodule WebWeb.ConfigLive do
       model: to_string(model),
       selected_classes: selected_classes,
       target_cooldowns: target_cooldowns,
-      zone_config: zone
+      zone_config: zone,
+      plc: plc,
+      plc_config: encode_plc_config(plc, plc_config)
     }
   end
+
+  defp normalize_plc_map(plc_map) when is_map(plc_map) do
+    normalized =
+      plc_map
+      |> Enum.reduce(%{}, fn {k, v}, acc ->
+        key = to_string(k)
+        val = if key == "enabled", do: v not in [false, "false", 0, "0", nil, ""], else: to_string(v || "")
+        Map.put(acc, key, val)
+      end)
+
+    if normalized["protocol"] in ["none", ""] do
+      Map.put(normalized, "enabled", false)
+    else
+      Map.put_new(normalized, "enabled", true)
+    end
+  end
+
+  defp decode_plc_config(str) when is_binary(str) and str != "" do
+    case Jason.decode(str) do
+      {:ok, map} when is_map(map) -> map
+      _ -> %{}
+    end
+  end
+
+  defp decode_plc_config(_), do: %{}
+
+  defp encode_plc_config(plc_map, _existing) when is_map(plc_map) and map_size(plc_map) > 0 do
+    plc_map |> normalize_plc_map() |> Jason.encode!()
+  end
+
+  defp encode_plc_config(_plc_map, existing) when is_binary(existing) and existing != "", do: existing
+  defp encode_plc_config(_, _), do: nil
 
   defp compute_matched_ids(_classes, ""), do: MapSet.new()
 

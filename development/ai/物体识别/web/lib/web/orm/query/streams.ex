@@ -40,7 +40,7 @@ defmodule Web.Orm.Query.Streams do
                 val not in [false, "false", 0, "0"]
 
               true ->
-                true
+                false
             end
 
           zone_config =
@@ -78,6 +78,24 @@ defmodule Web.Orm.Query.Streams do
 
           model = item["model"] || item[:model] || Web.ModelLoader.first_model_id()
 
+          raw_plc =
+            cond do
+              Map.has_key?(item, "plc_config") -> item["plc_config"]
+              Map.has_key?(item, :plc_config) -> item[:plc_config]
+              Map.has_key?(item, "plc") -> item["plc"]
+              Map.has_key?(item, :plc) -> item[:plc]
+              true -> :keep
+            end
+
+          encoded_plc =
+            case raw_plc do
+              :keep -> :keep
+              nil -> nil
+              str when is_binary(str) -> str
+              map when is_map(map) -> Jason.encode!(map)
+              _ -> :keep
+            end
+
           attrs = %{
             stream_id: String.trim(to_string(id)),
             rtsp_url: String.trim(to_string(url)),
@@ -87,10 +105,16 @@ defmodule Web.Orm.Query.Streams do
             model: String.trim(to_string(model))
           }
 
-          if synced_zone_config do
-            Map.put(attrs, :zone_config, synced_zone_config)
-          else
-            attrs
+          attrs =
+            if synced_zone_config do
+              Map.put(attrs, :zone_config, synced_zone_config)
+            else
+              attrs
+            end
+
+          case encoded_plc do
+            :keep -> attrs
+            val -> Map.put(attrs, :plc_config, val)
           end
         end)
         |> Enum.reject(fn s -> s.stream_id == "" or s.rtsp_url == "" end)

@@ -146,6 +146,8 @@ defmodule WebWeb.AlertController do
 
         Logger.info("[alert_controller] 收到通道 [#{stream_id}] #{model_name}告警: 【#{alert_summary}】 (目标数: #{count})")
 
+        if stream, do: Web.Plc.notify_async(stream)
+
         Phoenix.PubSub.broadcast(Web.PubSub, "alerts", {
           :alert,
           %{

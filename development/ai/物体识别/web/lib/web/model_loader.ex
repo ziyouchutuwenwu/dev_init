@@ -73,8 +73,8 @@ defmodule Web.ModelLoader do
     end
   end
 
-  defp fetch_remote_models(gateway_url) do
-    clean_url = to_string(gateway_url || "") |> String.trim()
+  defp fetch_remote_models(gateway_url) when is_binary(gateway_url) do
+    clean_url = String.trim(gateway_url)
 
     if clean_url == "" do
       []
@@ -238,7 +238,7 @@ defmodule Web.ModelLoader do
     raw_desc = item["desc"] || item[:desc] || raw_name
     raw_classes = item["classes"] || item[:classes] || []
 
-    id = to_string(raw_id || "")
+    id = to_string(raw_id)
     name = if is_binary(raw_name) and raw_name != "", do: raw_name, else: id
     desc = if is_binary(raw_desc) and raw_desc != "", do: raw_desc, else: name
 

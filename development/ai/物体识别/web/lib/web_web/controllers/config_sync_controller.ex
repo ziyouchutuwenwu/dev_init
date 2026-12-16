@@ -281,8 +281,12 @@ defmodule WebWeb.ConfigSyncController do
 
   defp save_streams_if_present(nil), do: {:ok, Streams.list_streams()}
 
-  defp save_streams_if_present(streams) when is_list(streams),
-    do: Streams.replace_all_streams(streams)
+  defp save_streams_if_present(streams) when is_list(streams) do
+    with {:ok, saved} <- Streams.replace_all_streams(streams) do
+      Web.Plc.sync_channels(saved)
+      {:ok, saved}
+    end
+  end
 
   defp save_streams_if_present(_), do: {:ok, Streams.list_streams()}
 
