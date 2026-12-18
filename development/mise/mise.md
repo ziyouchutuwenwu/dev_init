@@ -73,6 +73,8 @@ mise uninstall node@22
 更新
 
 ```sh
-mise upgrade
-mise self-update
+mise settings set self_update.auto true
+mise settings set tool_update.self_update_first true
+mise settings set tool_update.global_auto true
+mise settings set upgrade.prune_after 0s
 ```
