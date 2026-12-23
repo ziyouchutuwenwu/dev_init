@@ -34,6 +34,7 @@ sudo debootstrap --arch armhf --foreign --no-check-gpg trixie deb_fs https://mir
 
 ```sh
 # voidlinux 下需要
+# 每次重启以后都要运行
 sudo update-binfmts --import qemu-arm
 sudo update-binfmts --enable qemu-arm
 ```
