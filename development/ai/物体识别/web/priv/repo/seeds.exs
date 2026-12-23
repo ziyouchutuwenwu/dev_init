@@ -2,14 +2,6 @@ alias Web.Repo
 alias Web.Orm.Query.Settings
 alias Web.Orm.Entity.Stream
 
-if is_nil(Settings.get_setting("gateway_url")) do
-  Settings.set_gateway_url("http://192.168.88.100:8181")
-end
-
-if is_nil(Settings.get_setting("alert_callback_url")) do
-  Settings.set_alert_callback_url("http://192.168.88.20:4000/api/alert")
-end
-
 if is_nil(Settings.get_setting("alert_cooldown_sec")) do
   Settings.set_alert_cooldown_sec("1")
 end

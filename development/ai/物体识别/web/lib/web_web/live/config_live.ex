@@ -18,12 +18,17 @@ defmodule WebWeb.ConfigLive do
     streams =
       case Streams.list_streams() do
         [] ->
-          first_id = case all_models do [first | _] -> first.id; _ -> "anfang" end
+          first_id =
+            case all_models do
+              [first | _] -> first.id
+              _ -> "anfang"
+            end
+
           [
             %{
-              stream_id: "stream_1",
-              rtsp_url: "rtsp://192.168.88.20:8554/live",
-              title: "通道 1: stream_1",
+              stream_id: "aaa",
+              rtsp_url: "rtsp://192.168.88.20:8554/file_01",
+              title: "aaa",
               enabled: false,
               position: 1,
               model: first_id,
@@ -49,6 +54,7 @@ defmodule WebWeb.ConfigLive do
       |> assign(:active_tab, :config)
       |> assign(:gateway_url, gateway_url)
       |> assign(:alert_callback_url, Settings.get_alert_callback_url() || "")
+      |> assign(:default_alert_callback_url, default_alert_callback_url())
       |> assign(:alert_cooldown_sec, Settings.get_alert_cooldown_sec() || "1")
       |> assign(:alert_timeout_sec, Settings.get_alert_timeout_sec() || "3")
       |> assign(:config_streams, streams)
@@ -77,7 +83,10 @@ defmodule WebWeb.ConfigLive do
     stream = Enum.at(socket.assigns.config_streams, idx)
     model = (stream && stream.model) || ""
     classes = Web.ModelLoader.classes_for_model(model)
-    selected = (stream && stream.selected_classes) || Web.ModelLoader.default_classes_for_model(model)
+
+    selected =
+      (stream && stream.selected_classes) || Web.ModelLoader.default_classes_for_model(model)
+
     matched = compute_matched_ids(classes, socket.assigns.class_search)
 
     {:noreply,
@@ -91,7 +100,11 @@ defmodule WebWeb.ConfigLive do
   end
 
   @impl true
-  def handle_event("toggle_stream_enabled", %{"index" => idx_str, "enabled" => enabled_str}, socket) do
+  def handle_event(
+        "toggle_stream_enabled",
+        %{"index" => idx_str, "enabled" => enabled_str},
+        socket
+      ) do
     new_enabled = enabled_str in [true, "true"]
 
     case Integer.parse(to_string(idx_str)) do
@@ -102,9 +115,14 @@ defmodule WebWeb.ConfigLive do
 
             if is_binary(stream_id) and stream_id != "" do
               case Streams.update_stream_enabled(stream_id, new_enabled) do
-                {:ok, _} -> :ok
-                {:error, :not_found} -> :ok
-                {:error, reason} -> Logger.warning("[config] 更新通道 [#{stream_id}] enabled 失败: #{inspect(reason)}")
+                {:ok, _} ->
+                  :ok
+
+                {:error, :not_found} ->
+                  :ok
+
+                {:error, reason} ->
+                  Logger.warning("[config] 更新通道 [#{stream_id}] enabled 失败: #{inspect(reason)}")
               end
             end
 
@@ -146,9 +164,16 @@ defmodule WebWeb.ConfigLive do
       end
 
     current_stream = if is_integer(current_idx), do: Enum.at(streams, current_idx), else: nil
-    active_model = (current_stream && (current_stream[:model] || current_stream["model"])) || (if is_nil(current_idx), do: "", else: socket.assigns.active_model)
+
+    active_model =
+      (current_stream && (current_stream[:model] || current_stream["model"])) ||
+        if is_nil(current_idx), do: "", else: socket.assigns.active_model
+
     classes = if active_model != "", do: Web.ModelLoader.classes_for_model(active_model), else: []
-    selected = (current_stream && (current_stream[:selected_classes] || current_stream["selected_classes"])) || []
+
+    selected =
+      (current_stream && (current_stream[:selected_classes] || current_stream["selected_classes"])) ||
+        []
 
     class_search =
       case params["class_search"] do
@@ -160,18 +185,25 @@ defmodule WebWeb.ConfigLive do
 
     {:noreply,
      socket
-     |> assign(:gateway_url, params["gateway_url"] || get_in(params, ["config", "gateway_url"]) || socket.assigns.gateway_url)
+     |> assign(
+       :gateway_url,
+       params["gateway_url"] || get_in(params, ["config", "gateway_url"]) ||
+         socket.assigns.gateway_url
+     )
      |> assign(
        :alert_callback_url,
-       params["alert_callback_url"] || get_in(params, ["config", "alert_callback_url"]) || socket.assigns.alert_callback_url
+       params["alert_callback_url"] || get_in(params, ["config", "alert_callback_url"]) ||
+         socket.assigns.alert_callback_url
      )
      |> assign(
        :alert_cooldown_sec,
-       params["alert_cooldown_sec"] || get_in(params, ["config", "alert_cooldown_sec"]) || socket.assigns.alert_cooldown_sec
+       params["alert_cooldown_sec"] || get_in(params, ["config", "alert_cooldown_sec"]) ||
+         socket.assigns.alert_cooldown_sec
      )
      |> assign(
        :alert_timeout_sec,
-       params["alert_timeout_sec"] || get_in(params, ["config", "alert_timeout_sec"]) || socket.assigns.alert_timeout_sec
+       params["alert_timeout_sec"] || get_in(params, ["config", "alert_timeout_sec"]) ||
+         socket.assigns.alert_timeout_sec
      )
      |> assign(:config_streams, streams)
      |> assign(:current_stream_idx, current_idx)
@@ -317,7 +349,8 @@ defmodule WebWeb.ConfigLive do
       enabled: false,
       position: next_idx,
       model: Web.ModelLoader.first_model_id(),
-      selected_classes: Web.ModelLoader.default_classes_for_model(Web.ModelLoader.first_model_id()),
+      selected_classes:
+        Web.ModelLoader.default_classes_for_model(Web.ModelLoader.first_model_id()),
       target_cooldowns: %{},
       zone_config: nil,
       plc: %{},
@@ -343,6 +376,7 @@ defmodule WebWeb.ConfigLive do
   @impl true
   def handle_event("remove_stream", %{"index" => idx_str} = params, socket) do
     idx = String.to_integer(idx_str)
+
     streams =
       parse_streams(
         params["streams"] || get_in(params, ["config", "streams"]),
@@ -353,6 +387,7 @@ defmodule WebWeb.ConfigLive do
       {:noreply, put_flash(socket, :error, "请至少保留一路摄像头通道")}
     else
       updated = List.delete_at(streams, idx)
+
       new_idx =
         cond do
           is_nil(socket.assigns.current_stream_idx) ->
@@ -371,8 +406,11 @@ defmodule WebWeb.ConfigLive do
       current_stream = if is_integer(new_idx), do: Enum.at(updated, new_idx), else: nil
       model = (current_stream && (current_stream[:model] || current_stream["model"])) || ""
       classes = if model != "", do: Web.ModelLoader.classes_for_model(model), else: []
+
       selected =
-        (current_stream && (current_stream[:selected_classes] || current_stream["selected_classes"])) || []
+        (current_stream &&
+           (current_stream[:selected_classes] || current_stream["selected_classes"])) || []
+
       matched = compute_matched_ids(classes, socket.assigns.class_search)
 
       {:noreply,
@@ -389,19 +427,23 @@ defmodule WebWeb.ConfigLive do
   @impl true
   def handle_event("save_global", params, socket) do
     gateway_url =
-      (params["gateway_url"] || get_in(params, ["config", "gateway_url"]) || socket.assigns.gateway_url || "")
+      (params["gateway_url"] || get_in(params, ["config", "gateway_url"]) ||
+         socket.assigns.gateway_url || "")
       |> String.trim()
 
     alert_callback_url =
-      (params["alert_callback_url"] || get_in(params, ["config", "alert_callback_url"]) || socket.assigns.alert_callback_url || "")
+      (params["alert_callback_url"] || get_in(params, ["config", "alert_callback_url"]) ||
+         socket.assigns.alert_callback_url || "")
       |> String.trim()
 
     alert_cooldown_sec =
-      (params["alert_cooldown_sec"] || get_in(params, ["config", "alert_cooldown_sec"]) || socket.assigns.alert_cooldown_sec || "1")
+      (params["alert_cooldown_sec"] || get_in(params, ["config", "alert_cooldown_sec"]) ||
+         socket.assigns.alert_cooldown_sec || "1")
       |> String.trim()
 
     alert_timeout_sec =
-      (params["alert_timeout_sec"] || get_in(params, ["config", "alert_timeout_sec"]) || socket.assigns.alert_timeout_sec || "3")
+      (params["alert_timeout_sec"] || get_in(params, ["config", "alert_timeout_sec"]) ||
+         socket.assigns.alert_timeout_sec || "3")
       |> String.trim()
 
     raw_streams =
@@ -440,18 +482,24 @@ defmodule WebWeb.ConfigLive do
           |> Enum.with_index()
           |> Enum.map(fn {s, idx} ->
             model = s[:model] || s["model"] || ""
+
             classes_for_this =
               cond do
                 is_list(s[:selected_classes]) -> s[:selected_classes]
                 is_list(s["selected_classes"]) -> s["selected_classes"]
                 true -> Web.ModelLoader.default_classes_for_model(model)
               end
+
             current_zone = s[:zone_config] || s["zone_config"]
 
             base_cooldowns =
               cond do
-                is_map(s[:target_cooldowns]) -> s[:target_cooldowns]
-                is_map(s["target_cooldowns"]) -> s["target_cooldowns"]
+                is_map(s[:target_cooldowns]) ->
+                  s[:target_cooldowns]
+
+                is_map(s["target_cooldowns"]) ->
+                  s["target_cooldowns"]
+
                 true ->
                   case Jason.decode(current_zone || "{}") do
                     {:ok, %{"target_cooldowns" => tc}} when is_map(tc) -> tc
@@ -460,7 +508,8 @@ defmodule WebWeb.ConfigLive do
               end
 
             cooldowns_for_this =
-              if is_integer(active_idx) and idx == active_idx and map_size(parsed_active_cooldowns) > 0 do
+              if is_integer(active_idx) and idx == active_idx and
+                   map_size(parsed_active_cooldowns) > 0 do
                 Map.merge(base_cooldowns, parsed_active_cooldowns)
               else
                 base_cooldowns
@@ -490,7 +539,10 @@ defmodule WebWeb.ConfigLive do
             |> Map.put(:selected_classes, classes_for_this)
             |> Map.put(:target_cooldowns, cooldowns_for_this)
             |> Map.put(:zone_config, new_zone)
-            |> Map.put(:plc_config, encode_plc_config(s[:plc] || s["plc"], s[:plc_config] || s["plc_config"]))
+            |> Map.put(
+              :plc_config,
+              encode_plc_config(s[:plc] || s["plc"], s[:plc_config] || s["plc_config"])
+            )
           end)
 
         case Streams.replace_all_streams(updated_streams) do
@@ -512,14 +564,21 @@ defmodule WebWeb.ConfigLive do
             end)
 
             normalized_saved = Enum.map(saved_streams, &normalize_stream/1)
+
             current_idx =
               if is_integer(socket.assigns.current_stream_idx) do
                 max(0, min(socket.assigns.current_stream_idx, length(normalized_saved) - 1))
               else
                 nil
               end
-            current_stream = if is_integer(current_idx), do: Enum.at(normalized_saved, current_idx), else: nil
-            active_model = (current_stream && current_stream.model) || (if is_nil(current_idx), do: "", else: socket.assigns.active_model)
+
+            current_stream =
+              if is_integer(current_idx), do: Enum.at(normalized_saved, current_idx), else: nil
+
+            active_model =
+              (current_stream && current_stream.model) ||
+                if is_nil(current_idx), do: "", else: socket.assigns.active_model
+
             selected_classes =
               cond do
                 current_stream && is_list(current_stream.selected_classes) ->
@@ -532,7 +591,9 @@ defmodule WebWeb.ConfigLive do
                   socket.assigns.selected_classes
               end
 
-            classes = if active_model != "", do: Web.ModelLoader.classes_for_model(active_model), else: []
+            classes =
+              if active_model != "", do: Web.ModelLoader.classes_for_model(active_model), else: []
+
             matched = compute_matched_ids(classes, socket.assigns.class_search)
 
             {:noreply,
@@ -580,13 +641,21 @@ defmodule WebWeb.ConfigLive do
 
       parsed_sec =
         case Integer.parse(String.trim(to_string(val))) do
-          {n, _} when n >= 0 -> n
-          _ -> Map.get(current_cooldowns, class_id, Map.get(current_cooldowns, to_string(class_id), 1))
+          {n, _} when n >= 0 ->
+            n
+
+          _ ->
+            Map.get(
+              current_cooldowns,
+              class_id,
+              Map.get(current_cooldowns, to_string(class_id), 1)
+            )
         end
 
       updated_cooldowns = Map.put(current_cooldowns, class_id, parsed_sec)
 
       current_zone = stream[:zone_config] || stream["zone_config"]
+
       new_zone =
         case Jason.decode(current_zone || "{}") do
           {:ok, m} when is_map(m) ->
@@ -631,13 +700,26 @@ defmodule WebWeb.ConfigLive do
 
   @impl true
   def handle_info({:remote_models_loaded, remote_models}, socket) do
-    if is_list(remote_models) and remote_models != [] and remote_models != socket.assigns.all_models do
+    if is_list(remote_models) and remote_models != [] and
+         remote_models != socket.assigns.all_models do
       current_idx = socket.assigns.current_stream_idx
       streams = socket.assigns.config_streams
       current_stream = if is_integer(current_idx), do: Enum.at(streams, current_idx), else: nil
-      active_model = (current_stream && (current_stream[:model] || current_stream["model"])) || socket.assigns.active_model
-      classes = if active_model != "", do: Web.ModelLoader.classes_for_model(active_model), else: []
-      selected = (current_stream && (current_stream[:selected_classes] || current_stream["selected_classes"])) || (if active_model != "", do: Web.ModelLoader.default_classes_for_model(active_model), else: [])
+
+      active_model =
+        (current_stream && (current_stream[:model] || current_stream["model"])) ||
+          socket.assigns.active_model
+
+      classes =
+        if active_model != "", do: Web.ModelLoader.classes_for_model(active_model), else: []
+
+      selected =
+        (current_stream &&
+           (current_stream[:selected_classes] || current_stream["selected_classes"])) ||
+          if active_model != "",
+            do: Web.ModelLoader.default_classes_for_model(active_model),
+            else: []
+
       matched = compute_matched_ids(classes, socket.assigns.class_search)
 
       {:noreply,
@@ -715,7 +797,11 @@ defmodule WebWeb.ConfigLive do
 
     if enabled and protocol == "s7" do
       data_type = to_string(Map.get(plc, :data_type, Map.get(plc, "data_type", "byte")) || "byte")
-      raw_val = to_string(Map.get(plc, :write_value, Map.get(plc, "write_value", "")) || "") |> String.trim()
+
+      raw_val =
+        to_string(Map.get(plc, :write_value, Map.get(plc, "write_value", "")) || "")
+        |> String.trim()
+
       validate_s7_write_value(id, data_type, raw_val)
     else
       :ok
@@ -729,7 +815,8 @@ defmodule WebWeb.ConfigLive do
     end
   end
 
-  defp validate_s7_write_value(id, data_type, raw_val) when data_type in ["byte", "word", "dword"] do
+  defp validate_s7_write_value(id, data_type, raw_val)
+       when data_type in ["byte", "word", "dword"] do
     {min_v, max_v} =
       case data_type do
         "byte" -> {0, 255}
@@ -792,8 +879,11 @@ defmodule WebWeb.ConfigLive do
             Web.ModelLoader.default_classes_for_model(new_model)
         end
 
-      stream_id = attrs["stream_id"] || attrs[:stream_id] || orig[:stream_id] || orig["stream_id"] || ""
-      rtsp_url = attrs["rtsp_url"] || attrs[:rtsp_url] || orig[:rtsp_url] || orig["rtsp_url"] || ""
+      stream_id =
+        attrs["stream_id"] || attrs[:stream_id] || orig[:stream_id] || orig["stream_id"] || ""
+
+      rtsp_url =
+        attrs["rtsp_url"] || attrs[:rtsp_url] || orig[:rtsp_url] || orig["rtsp_url"] || ""
 
       enabled =
         cond do
@@ -810,7 +900,7 @@ defmodule WebWeb.ConfigLive do
             false
         end
 
-      pos = orig[:position] || orig["position"] || (idx + 1)
+      pos = orig[:position] || orig["position"] || idx + 1
       title = orig[:title] || orig["title"] || "通道 #{pos}: #{stream_id}"
       zone = orig[:zone_config] || orig["zone_config"]
 
@@ -821,21 +911,30 @@ defmodule WebWeb.ConfigLive do
             {normalized_plc, Jason.encode!(normalized_plc)}
 
           _ ->
-            orig_plc = orig[:plc] || orig["plc"] || decode_plc_config(orig[:plc_config] || orig["plc_config"])
+            orig_plc =
+              orig[:plc] || orig["plc"] ||
+                decode_plc_config(orig[:plc_config] || orig["plc_config"])
+
             orig_plc_cfg = orig[:plc_config] || orig["plc_config"]
             {orig_plc, orig_plc_cfg}
         end
 
       target_cooldowns =
         cond do
-          orig[:target_cooldowns] && is_map(orig[:target_cooldowns]) -> orig[:target_cooldowns]
-          orig["target_cooldowns"] && is_map(orig["target_cooldowns"]) -> orig["target_cooldowns"]
+          orig[:target_cooldowns] && is_map(orig[:target_cooldowns]) ->
+            orig[:target_cooldowns]
+
+          orig["target_cooldowns"] && is_map(orig["target_cooldowns"]) ->
+            orig["target_cooldowns"]
+
           is_binary(zone) && zone != "" ->
             case Jason.decode(zone) do
               {:ok, %{"target_cooldowns" => tc}} when is_map(tc) -> tc
               _ -> %{}
             end
-          true -> %{}
+
+          true ->
+            %{}
         end
 
       %{
@@ -991,7 +1090,12 @@ defmodule WebWeb.ConfigLive do
       plc_map
       |> Enum.reduce(%{}, fn {k, v}, acc ->
         key = to_string(k)
-        val = if key == "enabled", do: v not in [false, "false", 0, "0", nil, ""], else: to_string(v || "")
+
+        val =
+          if key == "enabled",
+            do: v not in [false, "false", 0, "0", nil, ""],
+            else: to_string(v || "")
+
         Map.put(acc, key, val)
       end)
 
@@ -1015,7 +1119,9 @@ defmodule WebWeb.ConfigLive do
     plc_map |> normalize_plc_map() |> Jason.encode!()
   end
 
-  defp encode_plc_config(_plc_map, existing) when is_binary(existing) and existing != "", do: existing
+  defp encode_plc_config(_plc_map, existing) when is_binary(existing) and existing != "",
+    do: existing
+
   defp encode_plc_config(_, _), do: nil
 
   defp compute_matched_ids(_classes, ""), do: MapSet.new()
@@ -1034,6 +1140,35 @@ defmodule WebWeb.ConfigLive do
       end)
       |> Enum.map(& &1.id)
       |> MapSet.new()
+    end
+  end
+
+  defp default_alert_callback_url do
+    url_cfg = WebWeb.Endpoint.config(:url) || []
+    http_cfg = WebWeb.Endpoint.config(:http) || []
+
+    scheme = to_string(url_cfg[:scheme] || "http")
+    host = to_string(System.get_env("PHX_HOST") || url_cfg[:host] || "localhost")
+    port = parse_port(System.get_env("PORT")) || http_cfg[:port] || url_cfg[:port] || 4000
+
+    base =
+      if (scheme == "http" and port == 80) or (scheme == "https" and port == 443) do
+        "#{scheme}://#{host}"
+      else
+        "#{scheme}://#{host}:#{port}"
+      end
+
+    "#{base}/api/alert"
+  end
+
+  defp parse_port(nil), do: nil
+  defp parse_port(""), do: nil
+  defp parse_port(val) when is_integer(val), do: val
+
+  defp parse_port(val) when is_binary(val) do
+    case Integer.parse(String.trim(val)) do
+      {port, ""} -> port
+      _ -> nil
     end
   end
 end
