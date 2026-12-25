@@ -8,9 +8,14 @@ manjaro 下默认 type 为 idle
 
 ## 例子
 
+位置
+
 ```sh
-/usr/local/lib/systemd/system/rc-local.service
+/etc/systemd/system/
+/usr/local/lib/systemd/system/
 ```
+
+rc-local.service
 
 ```sh
 [Unit]
@@ -19,11 +24,10 @@ ConditionPathExists=/etc/rc.local
 After=network.target
 
 [Service]
-Type=forking
+Type=oneshot
 ExecStart=/etc/rc.local start
-TimeoutSec=0
-StandardOutput=tty
 RemainAfterExit=yes
+KillMode=none
 
 [Install]
 WantedBy=multi-user.target
@@ -32,13 +36,14 @@ WantedBy=multi-user.target
 /etc/rc.local
 
 ```sh
-#!/bin/sh -e
+#!/bin/bash
 
 . /etc/profile
 
 # nohup xxx > /dev/null 2>&1 &
 # screen -dm xxx
 
+# 必须后台启动
 /opt/demo/_build/prod/rel/demo/bin/demo daemon
 
 exit 0

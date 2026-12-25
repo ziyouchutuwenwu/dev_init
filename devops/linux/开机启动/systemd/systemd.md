@@ -15,9 +15,14 @@
 
 ## 例子
 
+位置
+
 ```sh
-/usr/local/lib/systemd/system/demo.service
+/etc/systemd/system/
+/usr/local/lib/systemd/system/
 ```
+
+demo.service
 
 ```ini
 [Unit]
@@ -27,8 +32,9 @@ Description=demo
 #User=root
 #Group=root
 Type=simple
-#Environment="HOME=root"
+#Environment="HOME=/root"
 WorkingDirectory=/opt/demo/_build/prod/rel/demo/bin/
+# 必须前台
 ExecStart=/opt/demo/_build/prod/rel/demo/bin/demo start
 Restart=on-failure
 
@@ -39,6 +45,7 @@ WantedBy=multi-user.target
 设置开机自启
 
 ```sh
+systemctl daemon-reload
 systemctl enable demo --now
 ```
 
