@@ -31,7 +31,9 @@ defmodule WebWeb.AlertController do
       |> put_status(:ok)
       |> json(%{status: "ignored", reason: "stream detection disabled"})
     else
-      stream_model = (stream && stream.model) || params["model_id"] || params["model"]
+      stream_model =
+        [stream && stream.model, params["model_id"], params["model"]]
+        |> Enum.find(fn v -> is_binary(v) and String.trim(v) != "" end)
 
       if is_nil(stream_model) or String.trim(to_string(stream_model)) == "" do
         Logger.error("[alert_controller] 严重错误: 通道 [#{stream_id}] 缺失 model 配置且严禁默认兜底，拒绝处理！")

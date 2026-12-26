@@ -13,31 +13,30 @@ defmodule Web.ModelLoader do
   end
 
   def load_available_models(gateway_url \\ nil) do
-    resolved_url = resolve_gateway_url(gateway_url)
-    remote_items = fetch_remote_models(resolved_url)
-
-    models =
-      if remote_items != [] do
-        translations = load_translations(@translations_file)
-
-        Enum.map(remote_items, fn item ->
-          model_item_to_map(item, translations)
-        end)
-      else
-        case :persistent_term.get({__MODULE__, :cached_models}, nil) do
-          cached_models when is_list(cached_models) and cached_models != [] ->
-            cached_models
-
-          _ ->
-            []
-        end
-      end
-
-    if models != [] do
-      :persistent_term.put({__MODULE__, :cached_models}, models)
+    case load_available_models_with_status(gateway_url) do
+      {:ok, models} -> models
+      {:error, models} -> models
     end
+  end
 
-    models
+  def load_available_models_with_status(gateway_url \\ nil) do
+    resolved_url = resolve_gateway_url(gateway_url)
+
+    case fetch_remote_models(resolved_url) do
+      {:ok, remote_items} when remote_items != [] ->
+        translations = load_translations(@translations_file)
+        models = Enum.map(remote_items, &model_item_to_map(&1, translations))
+        :persistent_term.put({__MODULE__, :cached_models}, models)
+        {:ok, models}
+
+      {:ok, []} ->
+        cached = :persistent_term.get({__MODULE__, :cached_models}, [])
+        {:ok, if(is_list(cached), do: cached, else: [])}
+
+      {:error, _reason} ->
+        cached = :persistent_term.get({__MODULE__, :cached_models}, [])
+        {:error, if(is_list(cached), do: cached, else: [])}
+    end
   end
 
   def resolve_gateway_url(gateway_url \\ nil) do
@@ -63,12 +62,7 @@ defmodule Web.ModelLoader do
 
           true ->
             env_url = System.get_env("GATEWAY_URL") |> to_string() |> String.trim()
-
-            if env_url != "" do
-              env_url
-            else
-              "http://192.168.88.100:8181"
-            end
+            env_url
         end
     end
   end
@@ -77,41 +71,41 @@ defmodule Web.ModelLoader do
     clean_url = String.trim(gateway_url)
 
     if clean_url == "" do
-      []
+      {:error, :empty_url}
     else
       target_url = String.trim_trailing(clean_url, "/") <> "/api/models"
 
       try do
         case Req.get(target_url, connect_options: [timeout: 1000], receive_timeout: 2000, retry: false) do
           {:ok, %Req.Response{status: 200, body: %{"models" => models}}} when is_list(models) ->
-            models
+            {:ok, models}
 
           {:ok, %Req.Response{status: 200, body: %{"groups" => groups}}} when is_list(groups) ->
-            groups
+            {:ok, groups}
 
           {:ok, %Req.Response{status: 200, body: models}} when is_list(models) ->
-            models
+            {:ok, models}
 
           {:ok, %Req.Response{status: 200, body: body_str}} when is_binary(body_str) ->
             case Jason.decode(body_str) do
-              {:ok, %{"models" => models}} when is_list(models) -> models
-              {:ok, %{"groups" => groups}} when is_list(groups) -> groups
-              {:ok, models} when is_list(models) -> models
-              _ -> []
+              {:ok, %{"models" => models}} when is_list(models) -> {:ok, models}
+              {:ok, %{"groups" => groups}} when is_list(groups) -> {:ok, groups}
+              {:ok, models} when is_list(models) -> {:ok, models}
+              _ -> {:ok, []}
             end
 
           {:ok, %Req.Response{status: status, body: body}} ->
             Logger.warning("[model_loader] Rust server #{target_url} returned HTTP #{status}: #{inspect(body)}")
-            []
+            {:error, {:http_status, status}}
 
           {:error, exception} ->
             Logger.warning("[model_loader] failed to request models from #{target_url}: #{Exception.message(exception)}")
-            []
+            {:error, exception}
         end
       rescue
         exception ->
           Logger.warning("[model_loader] exception requesting models from #{target_url}: #{Exception.message(exception)}")
-          []
+          {:error, exception}
       end
     end
   end

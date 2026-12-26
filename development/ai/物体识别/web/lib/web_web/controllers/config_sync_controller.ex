@@ -11,10 +11,6 @@ defmodule WebWeb.ConfigSyncController do
       Settings.set_gateway_url(url)
     end
 
-    if Map.has_key?(params, "alert_callback_url") do
-      Settings.set_alert_callback_url(params["alert_callback_url"])
-    end
-
     if Map.has_key?(params, "alert_cooldown_sec") do
       Settings.set_alert_cooldown_sec(params["alert_cooldown_sec"])
     end
@@ -24,7 +20,7 @@ defmodule WebWeb.ConfigSyncController do
     end
 
     gateway_url = Settings.get_gateway_url()
-    alert_callback_url = Settings.get_alert_callback_url()
+    alert_callback_url = Application.fetch_env!(:web, :alert_callback_url)
     alert_cooldown_sec = Settings.get_alert_cooldown_sec()
     alert_timeout_sec = Settings.get_alert_timeout_sec()
 
@@ -52,10 +48,6 @@ defmodule WebWeb.ConfigSyncController do
       Settings.set_gateway_url(url)
     end
 
-    if Map.has_key?(params, "alert_callback_url") do
-      Settings.set_alert_callback_url(params["alert_callback_url"])
-    end
-
     if Map.has_key?(params, "alert_cooldown_sec") do
       Settings.set_alert_cooldown_sec(params["alert_cooldown_sec"])
     end
@@ -65,7 +57,7 @@ defmodule WebWeb.ConfigSyncController do
     end
 
     gateway_url = Settings.get_gateway_url()
-    alert_callback_url = Settings.get_alert_callback_url()
+    alert_callback_url = Application.fetch_env!(:web, :alert_callback_url)
     alert_cooldown_sec = Settings.get_alert_cooldown_sec()
     alert_timeout_sec = Settings.get_alert_timeout_sec()
 
@@ -263,7 +255,7 @@ defmodule WebWeb.ConfigSyncController do
                 DataSync.sync_to_gateway(
                   gateway_url,
                   Streams.list_streams(),
-                  Settings.get_alert_callback_url() || "",
+                  Application.fetch_env!(:web, :alert_callback_url),
                   Settings.get_alert_cooldown_sec() || "1",
                   Settings.get_alert_timeout_sec() || "3"
                 )

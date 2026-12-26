@@ -1,7 +1,15 @@
+......
 import { StreamCard } from "./stream_card_hook";
+......
 
-// 在 LiveSocket 配置中注册：
 let hooks = { StreamCard }
+
+const liveSocket = new LiveSocket("/live", Socket, {
+  ......
+  hooks: hooks
+})
+
+......
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("#btn-connect-all")) {
@@ -14,3 +22,5 @@ document.addEventListener("click", (e) => {
     });
   }
 })
+
+......

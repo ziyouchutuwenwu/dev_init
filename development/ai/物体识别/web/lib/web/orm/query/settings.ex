@@ -31,21 +31,7 @@ defmodule Web.Orm.Query.Settings do
   end
 
   def set_gateway_url(url) when is_binary(url) do
-    trimmed = String.trim(url)
-
-    if trimmed == "" do
-      set_setting("gateway_url", "")
-    else
-      cleaned =
-        if String.starts_with?(trimmed, "http://") or String.starts_with?(trimmed, "https://") do
-          trimmed
-        else
-          "http://" <> trimmed
-        end
-        |> String.trim_trailing("/")
-
-      set_setting("gateway_url", cleaned)
-    end
+    set_setting("gateway_url", String.trim(url))
   end
 
   def set_gateway_url(nil) do

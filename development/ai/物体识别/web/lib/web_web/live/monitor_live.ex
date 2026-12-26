@@ -8,7 +8,7 @@ defmodule WebWeb.MonitorLive do
   def mount(_params, _session, socket) do
     socket =
       socket
-      |> assign(:page_title, "视觉检测 - AI监控")
+      |> assign(:page_title, "监控")
       |> assign(:active_tab, :monitor)
       |> assign(:gateway_url, Settings.get_gateway_url() || "")
       |> assign(:selected_classes, Settings.get_selected_classes() || [])
