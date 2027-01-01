@@ -4,3 +4,4 @@
 /deps/
 /rel/overlays/native/*
 !/rel/overlays/native/.gitkeep
+erl_crash.dump
