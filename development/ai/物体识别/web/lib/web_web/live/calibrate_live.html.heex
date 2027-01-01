@@ -1,0 +1,446 @@
+<Layouts.app flash={@flash}>
+  <div class="w-full min-h-screen px-4 sm:px-6 lg:px-8 pb-6 bg-zinc-100">
+    <Layouts.topbar page_title={@page_title} active_tab={:calibrate} ui_locked={@ui_locked} />
+
+    <div :if={@error_msg} class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+      {@error_msg}
+    </div>
+
+    <!-- 主工作台：左侧拍照预览，右侧命名与参数 -->
+    <section class="mb-4 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-bold text-zinc-800">标定新物体</h2>
+        <div :if={@snapshot_b64} class="flex items-center gap-2">
+          <span :if={@manual_box} class="text-[11px] font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded-full px-2.5 py-0.5">
+            已手动框选区域
+          </span>
+          <span class="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5">
+            自动候选框 {length(@snapshot_rois)} 个
+          </span>
+        </div>
+      </div>
+
+      <div class="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-8 items-stretch text-xs">
+        <!-- 左侧：选摄像头 + 拍照 + 16:9 画面预览 -->
+        <div class="md:col-span-7 flex flex-col gap-3">
+          <form phx-change="update_add_form" class="flex flex-wrap items-center gap-2.5">
+            <label class="text-zinc-700 font-bold whitespace-nowrap mr-2">选择摄像头</label>
+            <select
+              name="stream_id"
+              class="w-36 rounded-lg border border-zinc-300 px-3 py-1.5 bg-white text-zinc-800 font-mono font-semibold focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              <option value="" selected={@selected_stream_id == ""}>请选择</option>
+              <%= for stream <- @stream_list do %>
+                <% sid = to_string(stream.stream_id || stream.id) %>
+                <option value={sid} selected={sid == @selected_stream_id}>
+                  {sid}{if Map.get(stream, :name), do: " (#{stream.name})", else: ""}
+                </option>
+              <% end %>
+            </select>
+            <button
+              type="button"
+              phx-click="capture_snapshot"
+              class="ml-3 rounded-lg bg-zinc-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-900 transition-colors cursor-pointer shadow-xs"
+            >
+              拍一张看看效果
+            </button>
+          </form>
+
+          <p class="text-[11px] text-zinc-500">
+            此处摄像头仅用于拍照取样，并不代表这个摄像头就是用这种标定识别的方式。
+          </p>
+
+          <%= if @snapshot_b64 do %>
+            <div
+              id="calibrate-snapshot-stage"
+              phx-hook="CalibrateBox"
+              class="relative isolate w-full overflow-hidden rounded-xl border border-zinc-300 bg-zinc-950 select-none shadow-inner cursor-crosshair touch-none"
+            >
+              <img
+                src={"data:image/bmp;base64,#{@snapshot_b64}"}
+                alt="抓拍预览"
+                draggable="false"
+                class="w-full h-auto block pointer-events-none"
+              />
+              <svg
+                :if={Enum.any?(@snapshot_rois, fn r -> is_list(r["polygon"]) and length(r["polygon"]) >= 3 end)}
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                class="absolute inset-0 w-full h-full pointer-events-none z-10"
+              >
+                <%= for {roi, idx} <- Enum.with_index(@snapshot_rois) do %>
+                  <%= if is_list(roi["polygon"]) and length(roi["polygon"]) >= 3 do %>
+                    <% is_sel = is_nil(@manual_box) and idx == @selected_roi_idx %>
+                    <% pts = Enum.map_join(roi["polygon"], " ", fn [px, py] -> "#{Float.round(px * 100.0, 2)},#{Float.round(py * 100.0, 2)}" end) %>
+                    <polygon
+                      points={pts}
+                      fill={if is_sel, do: "rgba(52, 211, 153, 0.28)", else: "rgba(251, 191, 36, 0.14)"}
+                      stroke={if is_sel, do: "#34d399", else: "rgba(251, 191, 36, 0.85)"}
+                      stroke-width={if is_sel, do: "0.7", else: "0.45"}
+                      vector-effect="non-scaling-stroke"
+                    />
+                  <% end %>
+                <% end %>
+              </svg>
+              <%= for {roi, idx} <- Enum.with_index(@snapshot_rois) do %>
+                <% [x1, y1, x2, y2] = roi["rel_box"] || [0, 0, 0, 0] %>
+                <% is_sel = is_nil(@manual_box) and idx == @selected_roi_idx %>
+                <% has_poly = is_list(roi["polygon"]) and length(roi["polygon"]) >= 3 %>
+                <% box_area = max(0.0001, max(0.0, x2 - x1) * max(0.0, y2 - y1)) %>
+                <% z_idx = max(1, min(99, round(100 - box_area * 95))) %>
+                <button
+                  type="button"
+                  phx-click="select_roi"
+                  phx-value-idx={idx}
+                  title="点击选中这个物体"
+                  style={"left: #{x1 * 100}%; top: #{y1 * 100}%; width: #{max(0.01, x2 - x1) * 100}%; height: #{max(0.01, y2 - y1) * 100}%; z-index: #{z_idx};"}
+                  class={[
+                    "absolute cursor-pointer transition-all rounded-xs",
+                    if(has_poly,
+                      do: (if is_sel, do: "border border-dashed border-emerald-400/70 bg-transparent", else: "border border-transparent hover:border-amber-300/60 bg-transparent"),
+                      else: (if is_sel,
+                        do: "border-2 border-emerald-400 bg-emerald-400/15 ring-2 ring-emerald-500/40",
+                        else: "border-2 border-amber-400/80 hover:border-emerald-300 bg-amber-300/10"
+                      )
+                    )
+                  ]}
+                >
+                  <span class={[
+                    "absolute -top-5 left-0 px-1.5 py-0.5 text-[10px] font-bold rounded-xs whitespace-nowrap pointer-events-none",
+                    if(is_sel, do: "bg-emerald-500 text-white", else: "bg-amber-400 text-zinc-900")
+                  ]}>
+                    #{idx + 1}{if is_sel, do: " ✓已选中", else: ""}
+                  </span>
+                </button>
+              <% end %>
+              <%= if @manual_box do %>
+                <% [mx1, my1, mx2, my2] = @manual_box.rel %>
+                <div
+                  style={"left: #{mx1 * 100}%; top: #{my1 * 100}%; width: #{max(0.01, mx2 - mx1) * 100}%; height: #{max(0.01, my2 - my1) * 100}%;"}
+                  class="absolute border-2 border-sky-400 bg-sky-400/15 ring-2 ring-sky-500/40 rounded-xs pointer-events-none z-10"
+                >
+                  <span class="absolute -top-5 left-0 px-1.5 py-0.5 text-[10px] font-bold rounded-xs whitespace-nowrap bg-sky-500 text-white">
+                    手动框 ✓已选中
+                  </span>
+                </div>
+              <% end %>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <span>可在图上<strong>按住鼠标拖动</strong>手动框选物体；有自动框时也可直接点击切换。</span>
+              <button
+                :if={@manual_box}
+                type="button"
+                phx-click="clear_manual_box"
+                class="text-sky-600 hover:text-sky-700 font-semibold cursor-pointer"
+              >
+                清除手动框
+              </button>
+            </div>
+          <% else %>
+            <div class="w-full aspect-video max-h-72 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-zinc-200 bg-zinc-50 text-center text-xs text-zinc-400 gap-1.5">
+              <div class="w-10 h-10 rounded-full bg-zinc-200/70 flex items-center justify-center text-zinc-500 font-bold text-sm">
+                图
+              </div>
+              <p class="font-semibold text-zinc-600">还没有抓拍画面</p>
+              <p class="text-[11px]">选好摄像头后，点击上方「拍一张看看效果」</p>
+            </div>
+          <% end %>
+        </div>
+
+        <!-- 右侧：填写名称 + 严格度 + 保存按钮 -->
+        <div class="md:col-span-5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-4 flex flex-col justify-between gap-4">
+          <div class="space-y-4">
+            <form id="teach-add-form" phx-change="update_add_form" phx-submit="add_template" class="space-y-4">
+              <input type="hidden" name="stream_id" value={@selected_stream_id} />
+
+              <div>
+                <label class="block text-zinc-700 font-bold mb-1.5">物体名称</label>
+                <input
+                  type="text"
+                  name="label"
+                  value={@label}
+                  placeholder="如：M4螺丝 / 铜垫片"
+                  class="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs text-zinc-800 bg-white shadow-inner focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                  <label class="text-zinc-700 font-bold">识别严格度</label>
+                  <span class="font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{@threshold}</span>
+                </div>
+                <input
+                  type="range"
+                  name="threshold"
+                  min="0.30"
+                  max="0.98"
+                  step="0.01"
+                  value={@threshold}
+                  class="w-full accent-blue-600 cursor-pointer"
+                />
+                <div class="flex justify-between text-[10px] text-zinc-400 mt-1">
+                  <span>宽松（少漏认）</span>
+                  <span>严格（少认错）</span>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                class="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-700 active:bg-blue-800 transition-colors cursor-pointer shadow-xs"
+              >
+                记住这个物体
+              </button>
+            </form>
+          </div>
+
+          <p class="text-[11px] text-zinc-400 border-t border-zinc-200 pt-2.5">
+            提示：同一个物体建议换角度多拍 3~5 张，识别效果更稳定。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 高级设置（默认折叠） -->
+    <details
+      open={@advanced_open}
+      class="mb-4 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden group"
+    >
+      <summary
+        phx-click="toggle_advanced"
+        class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between cursor-pointer list-none select-none"
+      >
+        <span class="text-sm font-bold text-zinc-700">画面环境微调（一般不用改）</span>
+        <span class="text-[11px] text-zinc-400 group-open:hidden">点开调整</span>
+        <span class="text-[11px] text-zinc-400 hidden group-open:inline">收起</span>
+      </summary>
+
+      <form phx-change="update_config_form" phx-submit="save_config" class="p-5 space-y-4 text-xs">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+          <div>
+            <label class="block text-zinc-700 font-bold mb-1.5">背景抗干扰</label>
+            <input type="number" name="bg_diff_thresh" value={@bg_diff_thresh} min="5" max="200" class="w-full rounded-lg border border-zinc-300 px-3 py-1.5 font-mono bg-white focus:border-blue-500 focus:outline-none" />
+            <p class="mt-1 text-[11px] text-zinc-400">误框反光或皮带纹理时调大</p>
+          </div>
+
+          <div>
+            <label class="block text-zinc-700 font-bold mb-1.5">忽略小灰尘（面积）</label>
+            <input type="number" name="min_area" value={@min_area} min="16" max="500000" class="w-full rounded-lg border border-zinc-300 px-3 py-1.5 font-mono bg-white focus:border-blue-500 focus:outline-none" />
+            <p class="mt-1 text-[11px] text-zinc-400">小于此像素面积的点不计为物体</p>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="text-zinc-700 font-bold">默认严格度</label>
+              <span class="font-mono font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{@global_threshold}</span>
+            </div>
+            <input
+              type="range"
+              name="global_threshold"
+              min="0.30"
+              max="0.98"
+              step="0.01"
+              value={@global_threshold}
+              class="w-full accent-blue-600 cursor-pointer mt-1"
+            />
+            <div class="flex justify-between text-[10px] text-zinc-400 mt-1">
+              <span>宽松</span>
+              <span>严格</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-6">
+            <label class="inline-flex items-center gap-2 font-semibold text-zinc-700 cursor-pointer">
+              <input type="checkbox" name="roi_enabled" value="true" checked={@roi_enabled} class="rounded border-zinc-300 accent-blue-600" />
+              自动找物体
+            </label>
+            <label class="inline-flex items-center gap-2 font-semibold text-zinc-700 cursor-pointer">
+              <input type="checkbox" name="auto_deskew" value="true" checked={@auto_deskew} class="rounded border-zinc-300 accent-blue-600" />
+              自动摆正再认
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            class="rounded-lg bg-zinc-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-zinc-900 transition-colors cursor-pointer shadow-xs"
+          >
+            保存并重拍预览
+          </button>
+        </div>
+      </form>
+    </details>
+
+    <!-- 已标定物体缩略图 -->
+    <section class="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-bold text-zinc-800">
+          已记住的物体照片
+          <span class="ml-1 text-xs font-normal text-zinc-500">({length(@templates)} 张)</span>
+        </h2>
+        <div class="flex items-center gap-2 text-xs">
+          <button type="button" phx-click="refresh_templates" class="rounded-md border border-zinc-300 bg-white px-3 py-1.5 font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer">
+            刷新
+          </button>
+          <button type="button" phx-click="reload_templates" class="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer">
+            重新读取
+          </button>
+          <button type="button" phx-click="clear_templates" data-confirm="确认清空全部已记住的物体照片？" class="rounded-md border border-red-200 bg-red-50 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-100 cursor-pointer">
+            清空全部
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4">
+        <% grouped = Enum.group_by(@templates, &(&1["label"] || "未命名")) |> Enum.sort_by(fn {lbl, _} -> lbl end) %>
+        <%= if grouped == [] do %>
+          <div class="py-10 text-center text-xs text-zinc-400">
+            还没有记住任何物体，请在上方选好摄像头、拍一张并填上名称后点「记住这个物体」。
+          </div>
+        <% else %>
+          <div class="space-y-5">
+            <%= for {label, items} <- grouped do %>
+              <div>
+                <div class="mb-2.5 flex items-center gap-2">
+                  <h3 class="text-xs font-bold text-zinc-800">{label}</h3>
+                  <span class="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                    {length(items)} 张
+                  </span>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                  <%= for item <- items do %>
+                    <% idx = item["index"] %>
+                    <% thumb = Map.get(@thumbs, idx) %>
+                    <div class="rounded-lg border border-zinc-200 bg-white overflow-hidden flex flex-col shadow-2xs">
+                      <div class="aspect-video bg-zinc-900 flex items-center justify-center overflow-hidden">
+                        <%= if thumb do %>
+                          <img
+                            src={"data:image/bmp;base64,#{thumb}"}
+                            alt={label}
+                            phx-click="open_preview"
+                            phx-value-index={idx}
+                            title="点击放大查看"
+                            class="w-full h-full object-cover cursor-zoom-in hover:scale-105 transition-transform duration-150"
+                          />
+                        <% else %>
+                          <span class="text-[11px] text-zinc-400 px-2 text-center">旧样本无缩略图</span>
+                        <% end %>
+                      </div>
+                      <div class="px-2.5 py-2 flex items-center justify-between text-[11px] text-zinc-500">
+                        <span class="font-mono">
+                          严格度 {if is_number(item["threshold"]), do: :erlang.float_to_binary(item["threshold"] * 1.0, decimals: 2), else: item["threshold"]}
+                        </span>
+                        <button
+                          type="button"
+                          phx-click="delete_template"
+                          phx-value-index={idx}
+                          class="text-red-600 hover:underline cursor-pointer"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </div>
+                  <% end %>
+                </div>
+              </div>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </section>
+
+    <!-- 放大预览弹窗 -->
+    <%= if @preview_item do %>
+      <% p_item = @preview_item.item %>
+      <% p_thumb = @preview_item.thumb %>
+      <% p_rec = @preview_item.record %>
+      <% p_img = if(p_rec && p_rec.image_b64, do: p_rec.image_b64, else: p_thumb) %>
+      <% p_box = @preview_item.box || p_item["box"] %>
+      <% p_rel = @preview_item.rel_box %>
+      <% p_poly = @preview_item.polygon %>
+      <div
+        id="template-preview-modal"
+        phx-click="close_preview"
+        phx-window-keydown="close_preview"
+        phx-key="Escape"
+        class="fixed inset-0 z-[1000] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+      >
+        <div
+          phx-click={JS.exec("event.stopPropagation()")}
+          class="bg-white rounded-xl shadow-2xl max-w-5xl w-full overflow-hidden border border-zinc-200"
+        >
+          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="text-sm font-bold text-zinc-800">{p_item["label"] || "未命名"}</span>
+              <span class="font-mono text-zinc-500 bg-zinc-200/70 px-2 py-0.5 rounded">
+                #{p_item["index"]}
+              </span>
+              <span :if={p_rec && p_rec.stream_id} class="font-mono text-zinc-700 bg-zinc-100 border border-zinc-200 px-2 py-0.5 rounded">
+                摄像头 {p_rec.stream_id}
+              </span>
+              <span class="font-mono text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                严格度 {if is_number(p_item["threshold"]), do: :erlang.float_to_binary(p_item["threshold"] * 1.0, decimals: 2), else: p_item["threshold"]}
+              </span>
+            </div>
+            <button
+              type="button"
+              phx-click="close_preview"
+              class="rounded-md px-2.5 py-1 text-xs font-semibold text-zinc-600 hover:bg-zinc-200/70 cursor-pointer"
+            >
+              关闭
+            </button>
+          </div>
+          <div class="bg-zinc-950 p-3 flex items-center justify-center">
+            <%= if p_img do %>
+              <div class="relative w-full max-w-4xl overflow-hidden rounded-lg">
+                <img
+                  src={"data:image/bmp;base64,#{p_img}"}
+                  alt={p_item["label"] || "预览"}
+                  class="w-full max-h-[75vh] object-contain block"
+                />
+                <%= if p_rec && p_rec.image_b64 && is_list(p_poly) && length(p_poly) >= 3 do %>
+                  <% pts = Enum.map_join(p_poly, " ", fn [px, py] -> "#{Float.round(px * 100.0, 2)},#{Float.round(py * 100.0, 2)}" end) %>
+                  <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    class="absolute inset-0 w-full h-full pointer-events-none"
+                  >
+                    <polygon
+                      points={pts}
+                      fill="rgba(52, 211, 153, 0.25)"
+                      stroke="#34d399"
+                      stroke-width="0.7"
+                      vector-effect="non-scaling-stroke"
+                    />
+                  </svg>
+                <% end %>
+                <%= if p_rec && p_rec.image_b64 && match?([_, _, _, _], p_rel) do %>
+                  <% [rx1, ry1, rx2, ry2] = p_rel %>
+                  <div
+                    style={"left: #{rx1 * 100}%; top: #{ry1 * 100}%; width: #{max(0.01, rx2 - rx1) * 100}%; height: #{max(0.01, ry2 - ry1) * 100}%;"}
+                    class="absolute border-2 border-emerald-400 bg-emerald-400/10 ring-2 ring-emerald-500/30 rounded-xs pointer-events-none"
+                  >
+                    <span class="absolute -top-5 left-0 px-1.5 py-0.5 text-[10px] font-bold rounded-xs whitespace-nowrap bg-emerald-500 text-white">
+                      {p_item["label"] || "选中区域"}
+                    </span>
+                  </div>
+                <% end %>
+              </div>
+            <% else %>
+              <span class="text-xs text-zinc-400 py-10">暂无可预览图片</span>
+            <% end %>
+          </div>
+          <div class="px-5 py-2.5 bg-zinc-50 border-t border-zinc-200 text-[11px] text-zinc-600 font-mono flex flex-wrap items-center justify-between gap-2">
+            <%= case p_box do %>
+              <% [l, t, r, b] -> %>
+                <span>选区坐标: [{l}, {t}, {r}, {b}]{if p_rec && p_rec.image_width && p_rec.image_height, do: " (原图 #{p_rec.image_width}×#{p_rec.image_height})", else: ""}</span>
+              <% _ -> %>
+                <span class="text-zinc-400">选区坐标: 未记录（旧样本仅保存了裁剪小图，新标定样本会自动记录原图和框坐标）</span>
+            <% end %>
+            <span class="text-zinc-400">按 Esc 或点击空白处关闭</span>
+          </div>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</Layouts.app>

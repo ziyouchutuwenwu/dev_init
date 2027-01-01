@@ -1,0 +1,12 @@
+[Unit]
+Description=<app_name>
+After=network-online.target
+
+[Service]
+Type=forking
+ExecStart=<deploy_dir>/bin/server_daemon
+ExecStop=<deploy_dir>/bin/<app_name> stop
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

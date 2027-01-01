@@ -1,0 +1,6 @@
+/.mix/
+/.elixir_ls/
+/_build/
+/deps/
+/rel/overlays/native/*
+!/rel/overlays/native/.gitkeep

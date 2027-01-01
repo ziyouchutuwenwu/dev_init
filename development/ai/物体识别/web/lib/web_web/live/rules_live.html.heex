@@ -1,0 +1,498 @@
+<Layouts.app flash={@flash}>
+  <div class="w-full min-h-screen px-4 sm:px-6 lg:px-8 pb-6 bg-zinc-100">
+    <Layouts.topbar page_title={@page_title} active_tab={:rules} ui_locked={@ui_locked} />
+
+    <!-- 规则列表 -->
+    <div class="mb-4 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <h2 class="text-sm font-bold text-zinc-800">视觉联动规则</h2>
+          <form phx-change="filter_stream">
+            <select name="stream_id" class="rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-700">
+              <option value="all" selected={@filter_stream_id == "all"}>全部通道</option>
+              <%= for s <- @stream_list do %>
+                <option value={s.stream_id} selected={@filter_stream_id == s.stream_id}>{s.stream_id}</option>
+              <% end %>
+            </select>
+          </form>
+        </div>
+        <button
+          type="button"
+          id="btn-add-rule"
+          phx-click="new_rule"
+          class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+        >
+          新增规则
+        </button>
+      </div>
+
+      <div class="p-4">
+        <%= if @rules == [] do %>
+          <div class="text-center py-10 text-xs text-zinc-500">
+            暂无联动规则，点击右上角「新增规则」开始配置。
+          </div>
+        <% else %>
+          <% tree_groups = build_rule_tree(@rules, @all_rules) %>
+          <div id="rules-tree" class="space-y-3 text-xs">
+            <%= for group <- tree_groups do %>
+              <% collapsed? = MapSet.member?(@collapsed_streams, group.stream_id) %>
+              <div class="rounded-lg border border-zinc-200 overflow-hidden bg-white">
+                <!-- 通道根节点 -->
+                <div class="px-3.5 py-2.5 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    phx-click="toggle_stream_node"
+                    phx-value-stream-id={group.stream_id}
+                    class="flex items-center gap-2 text-left cursor-pointer hover:text-blue-700"
+                  >
+                    <span class="inline-flex h-4 w-4 items-center justify-center rounded border border-zinc-300 bg-white text-[10px] font-mono text-zinc-600">
+                      {if collapsed?, do: "+", else: "-"}
+                    </span>
+                    <span class="font-bold font-mono text-zinc-800">{group.stream_id}</span>
+                    <span class="rounded-full bg-zinc-200/80 px-2 py-0.5 text-[10px] font-semibold text-zinc-600">
+                      {group.count} 条规则
+                    </span>
+                  </button>
+                </div>
+
+                <!-- 通道下规则树节点 -->
+                <%= unless collapsed? do %>
+                  <div class="divide-y divide-zinc-100">
+                    <%= for node <- group.nodes do %>
+                      <% r = node.rule %>
+                      <% plc_labels = bound_plc_labels(r, @plc_devices) %>
+                      <div class={"px-3.5 py-2.5 hover:bg-zinc-50/80 transition-colors " <> if(@editing_id == r.id, do: "bg-blue-50/40", else: "")}>
+                        <div class="flex flex-wrap items-center gap-2.5">
+                          <!-- 树形连接线 -->
+                          <span class="font-mono text-zinc-300 select-none shrink-0">
+                            {if node.is_last, do: "└─", else: "├─"}
+                          </span>
+
+                          <!-- 规则序号与名称 -->
+                          <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                            <span class="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-500">
+                              #{node.idx + 1}
+                            </span>
+                            <span class="font-bold text-zinc-800 truncate">{r.name}</span>
+
+                            <%= if (r.cooldown_sec || 0) > 0 do %>
+                              <span class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                                保持 {r.cooldown_sec}s
+                              </span>
+                            <% end %>
+
+                            <%= for plc_label <- plc_labels do %>
+                              <span class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                PLC: {plc_label}
+                              </span>
+                            <% end %>
+
+                            <span class="font-mono text-[10px] text-zinc-400">
+                              {if r.last_triggered_at, do: Calendar.strftime(r.last_triggered_at, "%m-%d %H:%M:%S"), else: "未触发"}
+                            </span>
+                          </div>
+
+                          <!-- 状态开关与操作 -->
+                          <div class="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              phx-click="toggle_rule"
+                              phx-value-id={r.id}
+                              class={"px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer " <>
+                                if(r.enabled, do: "bg-emerald-50 text-emerald-700 border border-emerald-200", else: "bg-zinc-100 text-zinc-500 border border-zinc-200")}
+                            >
+                              {if r.enabled, do: "启用中", else: "已停用"}
+                            </button>
+
+                            <button
+                              type="button"
+                              phx-click="move_rule"
+                              phx-value-id={r.id}
+                              phx-value-dir="up"
+                              disabled={node.is_first}
+                              title="上移"
+                              class={"rounded border px-2 py-1 text-[11px] font-semibold leading-none " <>
+                                if(node.is_first,
+                                  do: "border-zinc-100 bg-zinc-50 text-zinc-300 cursor-not-allowed",
+                                  else: "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                )}
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              phx-click="move_rule"
+                              phx-value-id={r.id}
+                              phx-value-dir="down"
+                              disabled={node.is_last}
+                              title="下移"
+                              class={"rounded border px-2 py-1 text-[11px] font-semibold leading-none " <>
+                                if(node.is_last,
+                                  do: "border-zinc-100 bg-zinc-50 text-zinc-300 cursor-not-allowed",
+                                  else: "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                )}
+                            >
+                              ↓
+                            </button>
+
+                            <button type="button" phx-click="edit_rule" phx-value-id={r.id} class="rounded border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 cursor-pointer">编辑</button>
+                            <button type="button" phx-click="delete_rule" phx-value-id={r.id} class="rounded border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-100 cursor-pointer">删除</button>
+                          </div>
+                        </div>
+
+                        <!-- 子规则（直接挂在父规则下面，不重复出现在顶层） -->
+                        <%= if node.children != [] do %>
+                          <div class="mt-2 ml-6 pl-3 border-l-2 border-zinc-200 space-y-1.5">
+                            <%= for {child, c_idx} <- Enum.with_index(node.children) do %>
+                              <% cr = child.rule %>
+                              <% is_last_child = c_idx == length(node.children) - 1 %>
+                              <% is_first_child = c_idx == 0 %>
+                              <% c_plc_labels = bound_plc_labels(cr, @plc_devices) %>
+                              <div class={"py-1.5 px-2 rounded-md hover:bg-zinc-50 flex flex-wrap items-center gap-2 text-xs " <> if(@editing_id == cr.id, do: "bg-blue-50/40", else: "")}>
+                                <span class="font-mono text-zinc-300 select-none shrink-0">
+                                  {if is_last_child, do: "└─", else: "├─"}
+                                </span>
+                                <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                                  <span class="font-semibold text-zinc-800 truncate">{cr.name}</span>
+                                  <%= if (cr.cooldown_sec || 0) > 0 do %>
+                                    <span class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                                      保持 {cr.cooldown_sec}s
+                                    </span>
+                                  <% end %>
+                                  <%= for plc_label <- c_plc_labels do %>
+                                    <span class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                      PLC: {plc_label}
+                                    </span>
+                                  <% end %>
+                                  <span class="font-mono text-[10px] text-zinc-400">
+                                    {if cr.last_triggered_at, do: Calendar.strftime(cr.last_triggered_at, "%m-%d %H:%M:%S"), else: "未触发"}
+                                  </span>
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    phx-click="toggle_rule"
+                                    phx-value-id={cr.id}
+                                    class={"px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer " <>
+                                      if(cr.enabled, do: "bg-emerald-50 text-emerald-700 border border-emerald-200", else: "bg-zinc-100 text-zinc-500 border border-zinc-200")}
+                                  >
+                                    {if cr.enabled, do: "启用中", else: "已停用"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    phx-click="move_child_rule"
+                                    phx-value-parent-id={r.id}
+                                    phx-value-idx={c_idx}
+                                    phx-value-dir="up"
+                                    disabled={is_first_child}
+                                    title="上移（同步调整触发顺序）"
+                                    class={"rounded border px-2 py-1 text-[11px] font-semibold leading-none " <>
+                                      if(is_first_child,
+                                        do: "border-zinc-100 bg-zinc-50 text-zinc-300 cursor-not-allowed",
+                                        else: "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                      )}
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    phx-click="move_child_rule"
+                                    phx-value-parent-id={r.id}
+                                    phx-value-idx={c_idx}
+                                    phx-value-dir="down"
+                                    disabled={is_last_child}
+                                    title="下移（同步调整触发顺序）"
+                                    class={"rounded border px-2 py-1 text-[11px] font-semibold leading-none " <>
+                                      if(is_last_child,
+                                        do: "border-zinc-100 bg-zinc-50 text-zinc-300 cursor-not-allowed",
+                                        else: "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                      )}
+                                  >
+                                    ↓
+                                  </button>
+                                  <button type="button" phx-click="edit_rule" phx-value-id={cr.id} class="rounded border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-100 cursor-pointer">编辑</button>
+                                  <button type="button" phx-click="delete_rule" phx-value-id={cr.id} class="rounded border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-100 cursor-pointer">删除</button>
+                                </div>
+                              </div>
+                            <% end %>
+                          </div>
+                        <% end %>
+                      </div>
+                    <% end %>
+                  </div>
+                <% end %>
+              </div>
+            <% end %>
+          </div>
+        <% end %>
+      </div>
+    </div>
+
+    <!-- 固定三段式规则编辑器 -->
+    <%= if @editing_id do %>
+      <div class="bg-white rounded-xl border border-blue-300 shadow-sm overflow-hidden text-xs">
+        <div class="px-5 py-3 bg-blue-50/70 border-b border-blue-200 flex items-center justify-between">
+          <h3 class="text-sm font-bold text-blue-900">
+            {if @editing_id == :new, do: "新建联动规则", else: "编辑联动规则"}
+          </h3>
+          <button type="button" phx-click="cancel_edit" class="text-zinc-600 hover:text-zinc-900 cursor-pointer">取消</button>
+        </div>
+
+        <div class="p-5 space-y-5">
+          <!-- ① 基础信息 -->
+          <section class="rounded-lg border border-zinc-200 bg-zinc-50/60 p-4">
+            <h4 class="font-bold text-zinc-800 mb-3">① 选择通道 &amp; 名称</h4>
+            <form phx-change="update_meta" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-zinc-600 font-bold mb-1">规则名称</label>
+                <input type="text" name="rule[name]" value={@editor["name"]} placeholder="如: 未戴安全帽触发剔除" class="w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label class="block text-zinc-600 font-bold mb-1">绑定通道</label>
+                <select name="rule[stream_id]" class="w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 font-mono">
+                  <%= for s <- @stream_list do %>
+                    <option value={s.stream_id} selected={@editor["stream_id"] == s.stream_id}>{s.stream_id}</option>
+                  <% end %>
+                </select>
+              </div>
+              <div>
+                <label class="block text-zinc-600 font-bold mb-1">状态最长保持时间（秒）</label>
+                <input
+                  type="number"
+                  min="0"
+                  name="rule[cooldown_sec]"
+                  value={@editor["cooldown_sec"]}
+                  title="命中后的有效时间内，无论画面状态是否变化，均视为当前规则仍处于命中状态"
+                  class="w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 font-mono"
+                />
+                <p class="mt-1 text-[11px] leading-snug text-zinc-500">
+                  命中后在该时间内，无论画面状态是否变化，都认为状态不变（0 表示仅当前帧有效）。
+                </p>
+              </div>
+            </form>
+          </section>
+
+          <!-- ② 触发条件 -->
+          <section class="rounded-lg border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-3">
+                <h4 class="font-bold text-amber-900">② 满足以下条件时</h4>
+                <%= if length(@editor["cond_items"] || []) > 1 do %>
+                  <form phx-change="update_meta">
+                    <select name="rule[cond_op]" class="rounded border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-900">
+                      <option value="all" selected={@editor["cond_op"] == "all"}>全部满足 (AND)</option>
+                      <option value="any" selected={@editor["cond_op"] == "any"}>满足任一 (OR)</option>
+                      <option value="seq" selected={@editor["cond_op"] == "seq"}>按顺序满足 (SEQ)</option>
+                    </select>
+                  </form>
+                <% end %>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button type="button" phx-click="add_condition" class="inline-flex items-center justify-center rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] leading-none font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer">+ 添加条件</button>
+                <button type="button" phx-click="add_rule_condition" class="inline-flex items-center justify-center rounded border border-blue-300 bg-white px-2.5 py-1 text-[11px] leading-none font-semibold text-blue-800 hover:bg-blue-50 cursor-pointer">+ 添加已有规则</button>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <%= for {item, idx} <- Enum.with_index(@editor["cond_items"] || []) do %>
+                <%= if item["kind"] == "group" do %>
+                  <div class="rounded-lg border border-amber-300 bg-white/90 p-3 space-y-2 ml-4">
+                    <div class="flex items-center justify-between gap-2">
+                      <form phx-change="update_condition" class="flex items-center gap-2">
+                        <input type="hidden" name="idx" value={idx} />
+                        <span class="font-semibold text-amber-800">子条件组：</span>
+                        <select name="op" class="rounded border border-amber-300 bg-white px-2 py-0.5 text-xs">
+                          <option value="all" selected={item["op"] == "all"}>全部 (AND)</option>
+                          <option value="any" selected={item["op"] == "any"}>任一 (OR)</option>
+                          <option value="seq" selected={item["op"] == "seq"}>顺序 (SEQ)</option>
+                          <option value="not" selected={item["op"] == "not"}>取反 (NOT)</option>
+                        </select>
+                      </form>
+                      <div class="flex items-center gap-2">
+                        <button type="button" phx-click="add_sub_condition" phx-value-idx={idx} class="text-amber-700 hover:underline cursor-pointer">+ 子条件</button>
+                        <button type="button" phx-click="move_condition" phx-value-idx={idx} phx-value-dir="up" title="上移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↑</button>
+                        <button type="button" phx-click="move_condition" phx-value-idx={idx} phx-value-dir="down" title="下移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↓</button>
+                        <button type="button" phx-click="remove_condition" phx-value-idx={idx} class="text-red-600 hover:underline cursor-pointer">删除组</button>
+                      </div>
+                    </div>
+
+                    <%= for {sub, sub_idx} <- Enum.with_index(item["items"] || []) do %>
+                      <form phx-change="update_sub_condition" class="flex flex-wrap items-center gap-2 bg-zinc-50 rounded p-2 border border-zinc-200">
+                        <input type="hidden" name="idx" value={idx} />
+                        <input type="hidden" name="sub_idx" value={sub_idx} />
+                        <select name="type" class="rounded border border-zinc-300 bg-white px-2 py-1">
+                          <option value="class_present" selected={sub["type"] == "class_present"}>存在类别</option>
+                          <option value="class_absent" selected={sub["type"] == "class_absent"}>不存在类别</option>
+                          <option value="text_match" selected={sub["type"] == "text_match"}>文本匹配</option>
+                          <option value="rule_hit" selected={sub["type"] == "rule_hit"}>命中原子规则</option>
+                        </select>
+                        <%= case sub["type"] do %>
+                          <% "text_match" -> %>
+                            <select name="operator" class="rounded border border-zinc-300 bg-white px-2 py-1">
+                              <option value="contains" selected={sub["operator"] == "contains"}>包含</option>
+                              <option value="equals" selected={sub["operator"] == "equals"}>等于</option>
+                              <option value="regex" selected={sub["operator"] == "regex"}>正则</option>
+                            </select>
+                            <input type="text" name="value" value={sub["value"]} placeholder="如 粤B12345" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                          <% "rule_hit" -> %>
+                            <input type="text" name="rule_id" value={sub["rule_id"]} placeholder="rule_id" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                          <% _ -> %>
+                            <%= if @available_classes != [] do %>
+                              <% known_ids = Enum.map(@available_classes, & &1.id) %>
+                              <select name="label" class="w-44 rounded border border-zinc-300 bg-white px-2 py-1">
+                                <%= if sub["label"] != "" and sub["label"] not in known_ids do %>
+                                  <option value={sub["label"]} selected>{sub["label"]}</option>
+                                <% end %>
+                                <%= for cls <- @available_classes do %>
+                                  <option value={cls.id} selected={sub["label"] == cls.id}>{cls.name}</option>
+                                <% end %>
+                              </select>
+                            <% else %>
+                              <input type="text" name="label" value={sub["label"]} placeholder="该通道未配置检测项" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                            <% end %>
+                            <%= if sub["type"] == "class_present" do %>
+                              <% sub_op = sub["count_op"] || "gte" %>
+                              <select name="count_op" class="rounded border border-zinc-300 bg-white px-2 py-1 text-xs">
+                                <option value="gte" selected={sub_op == "gte"}>数量 ≥</option>
+                                <option value="eq" selected={sub_op == "eq"}>数量 =</option>
+                                <option value="lte" selected={sub_op == "lte"}>数量 ≤</option>
+                                <option value="between" selected={sub_op == "between"}>数量 介于</option>
+                              </select>
+                              <input type="number" min="0" name="min_count" value={sub["min_count"] || "1"} class="w-16 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                              <%= if sub_op == "between" do %>
+                                <span class="text-zinc-500">~</span>
+                                <input type="number" min="0" name="max_count" value={sub["max_count"] || sub["min_count"] || "1"} class="w-16 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                              <% end %>
+                            <% end %>
+                        <% end %>
+                        <div class="ml-auto flex items-center gap-1.5">
+                          <button type="button" phx-click="move_sub_condition" phx-value-idx={idx} phx-value-sub_idx={sub_idx} phx-value-dir="up" title="上移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↑</button>
+                          <button type="button" phx-click="move_sub_condition" phx-value-idx={idx} phx-value-sub_idx={sub_idx} phx-value-dir="down" title="下移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↓</button>
+                          <button type="button" phx-click="remove_sub_condition" phx-value-idx={idx} phx-value-sub_idx={sub_idx} class="text-red-600 hover:underline cursor-pointer">删除</button>
+                        </div>
+                      </form>
+                    <% end %>
+                  </div>
+                <% else %>
+                  <form phx-change="update_condition" class="flex flex-wrap items-center gap-2 bg-white rounded-lg p-2.5 border border-amber-200">
+                    <input type="hidden" name="idx" value={idx} />
+                    <%= if item["type"] == "rule_hit" do %>
+                      <span class="rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800">已有规则</span>
+                    <% else %>
+                      <select name="type" class="rounded border border-zinc-300 bg-white px-2 py-1 font-semibold">
+                        <option value="class_present" selected={item["type"] == "class_present"}>检测到</option>
+                        <option value="class_absent" selected={item["type"] == "class_absent"}>未检测到</option>
+                        <option value="text_match" selected={item["type"] == "text_match"}>识别到文字</option>
+                      </select>
+                    <% end %>
+                    <%= case item["type"] do %>
+                      <% "text_match" -> %>
+                        <%= if @available_classes != [] do %>
+                          <% known_ids = Enum.map(@available_classes, & &1.id) %>
+                          <select name="label" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1">
+                            <option value="" selected={item["label"] in [nil, ""]}>不限类别</option>
+                            <%= if item["label"] not in [nil, ""] and item["label"] not in known_ids do %>
+                              <option value={item["label"]} selected>{item["label"]}</option>
+                            <% end %>
+                            <%= for cls <- @available_classes do %>
+                              <option value={cls.id} selected={item["label"] == cls.id}>{cls.name}</option>
+                            <% end %>
+                          </select>
+                        <% end %>
+                        <select name="operator" class="rounded border border-zinc-300 bg-white px-2 py-1">
+                          <option value="contains" selected={item["operator"] == "contains"}>包含</option>
+                          <option value="equals" selected={item["operator"] == "equals"}>等于</option>
+                          <option value="regex" selected={item["operator"] == "regex"}>正则</option>
+                        </select>
+                        <input type="text" name="value" value={item["value"]} placeholder="如 粤B12345" class="w-44 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                      <% "rule_hit" -> %>
+                        <% opts = selectable_rules(@all_rules, @editing_id) %>
+                        <% opt_ids = Enum.map(opts, &to_string(&1.id)) %>
+                        <%= if opts != [] or item["rule_id"] not in [nil, ""] do %>
+                          <select name="rule_id" class="w-56 rounded border border-zinc-300 bg-white px-2 py-1">
+                            <option value="">选择已设置的规则</option>
+                            <%= if item["rule_id"] not in [nil, ""] and item["rule_id"] not in opt_ids do %>
+                              <option value={item["rule_id"]} selected>{item["rule_id"]}</option>
+                            <% end %>
+                            <%= for r <- opts do %>
+                              <option value={to_string(r.id)} selected={to_string(item["rule_id"]) == to_string(r.id)}>
+                                {r.name} ({r.stream_id})
+                              </option>
+                            <% end %>
+                          </select>
+                        <% else %>
+                          <span class="text-zinc-400">暂无其他已设置的规则</span>
+                        <% end %>
+                      <% "class_present" -> %>
+                        <%= if @available_classes != [] do %>
+                          <% known_ids = Enum.map(@available_classes, & &1.id) %>
+                          <select name="label" class="w-44 rounded border border-zinc-300 bg-white px-2 py-1">
+                            <%= if item["label"] != "" and item["label"] not in known_ids do %>
+                              <option value={item["label"]} selected>{item["label"]}</option>
+                            <% end %>
+                            <%= for cls <- @available_classes do %>
+                              <option value={cls.id} selected={item["label"] == cls.id}>{cls.name}</option>
+                            <% end %>
+                          </select>
+                        <% else %>
+                          <input type="text" name="label" value={item["label"]} placeholder="该通道未配置检测项" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                        <% end %>
+                        <% count_op = item["count_op"] || "gte" %>
+                        <select name="count_op" class="rounded border border-zinc-300 bg-white px-2 py-1 text-xs">
+                          <option value="gte" selected={count_op == "gte"}>数量 ≥</option>
+                          <option value="eq" selected={count_op == "eq"}>数量 =</option>
+                          <option value="lte" selected={count_op == "lte"}>数量 ≤</option>
+                          <option value="between" selected={count_op == "between"}>数量 介于</option>
+                        </select>
+                        <input
+                          type="number"
+                          min="0"
+                          name="min_count"
+                          value={item["min_count"] || "1"}
+                          class="w-16 rounded border border-zinc-300 bg-white px-2 py-1 font-mono"
+                        />
+                        <%= if count_op == "between" do %>
+                          <span class="text-zinc-500">~</span>
+                          <input
+                            type="number"
+                            min="0"
+                            name="max_count"
+                            value={item["max_count"] || item["min_count"] || "1"}
+                            class="w-16 rounded border border-zinc-300 bg-white px-2 py-1 font-mono"
+                          />
+                        <% end %>
+                      <% _ -> %>
+                        <%= if @available_classes != [] do %>
+                          <% known_ids = Enum.map(@available_classes, & &1.id) %>
+                          <select name="label" class="w-44 rounded border border-zinc-300 bg-white px-2 py-1">
+                            <%= if item["label"] != "" and item["label"] not in known_ids do %>
+                              <option value={item["label"]} selected>{item["label"]}</option>
+                            <% end %>
+                            <%= for cls <- @available_classes do %>
+                              <option value={cls.id} selected={item["label"] == cls.id}>{cls.name}</option>
+                            <% end %>
+                          </select>
+                        <% else %>
+                          <input type="text" name="label" value={item["label"]} placeholder="该通道未配置检测项" class="w-40 rounded border border-zinc-300 bg-white px-2 py-1 font-mono" />
+                        <% end %>
+                    <% end %>
+                    <div class="ml-auto flex items-center gap-1.5">
+                      <button type="button" phx-click="move_condition" phx-value-idx={idx} phx-value-dir="up" title="上移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↑</button>
+                      <button type="button" phx-click="move_condition" phx-value-idx={idx} phx-value-dir="down" title="下移" class="text-zinc-500 hover:text-zinc-800 cursor-pointer">↓</button>
+                      <button type="button" phx-click="remove_condition" phx-value-idx={idx} class="text-red-600 hover:underline cursor-pointer">删除</button>
+                    </div>
+                  </form>
+                <% end %>
+              <% end %>
+            </div>
+          </section>
+
+          <div class="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+            <button type="button" phx-click="cancel_edit" class="rounded-md border border-zinc-300 bg-white px-4 py-1.5 font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer">取消</button>
+            <button type="button" id="btn-save-rule" phx-click="save_rule" class="rounded-md bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700 cursor-pointer">保存规则</button>
+          </div>
+        </div>
+      </div>
+    <% end %>
+  </div>
+</Layouts.app>

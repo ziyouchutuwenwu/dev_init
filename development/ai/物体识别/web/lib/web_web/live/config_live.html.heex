@@ -1,0 +1,713 @@
+<Layouts.app flash={@flash}>
+  <div class="w-full min-h-screen px-4 sm:px-6 lg:px-8 pb-5 bg-zinc-100">
+    <Layouts.topbar page_title={@page_title} active_tab={:config} ui_locked={@ui_locked} />
+
+    <.form for={%{}} as={:config} phx-change="validate" phx-submit="save_global" id="config-form" onsubmit="return false;">
+      <div id="config-view-container">
+        <div
+          id="gateway-callback-config-panel"
+          class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
+        >
+          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+            <h2 class="text-sm sm:text-base font-bold text-zinc-800">网关配置</h2>
+            <button
+              type="button"
+              id="btn-connect-gateway"
+              phx-click="connect_gateway"
+              class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+            >
+              连接
+            </button>
+          </div>
+
+          <div class="p-5 space-y-4 text-xs">
+            <div class="flex flex-wrap items-center gap-4">
+              <div class="flex items-center gap-2">
+                <label class="text-zinc-600 font-bold whitespace-nowrap">网关地址:</label>
+                <input
+                  type="url"
+                  name="gateway_url"
+                  id="server-base-url"
+                  value={@gateway_url}
+                  pattern="https?://.+"
+                  title="请输入以 http:// 或 https:// 开头的网关地址"
+                  placeholder="http://192.168.88.100:8181"
+                  class="w-72 sm:w-80 rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-mono text-zinc-800 bg-white shadow-inner focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <%= case @gateway_status do %>
+                <% :connected -> %>
+                  <span
+                    id="gateway-status-badge"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-medium text-emerald-700 whitespace-nowrap"
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                    成功连接网关
+                  </span>
+                <% :error -> %>
+                  <span
+                    id="gateway-status-badge"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-700 whitespace-nowrap"
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                    网关服务连接失败
+                  </span>
+                <% :checking -> %>
+                  <span
+                    id="gateway-status-badge"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-700 whitespace-nowrap"
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                    正在连接网关...
+                  </span>
+                <% _ -> %>
+                  <span
+                    id="gateway-status-badge"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 border border-zinc-200 px-2.5 py-1 text-xs font-medium text-zinc-600 whitespace-nowrap"
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full bg-zinc-400"></span>
+                    未配置网关
+                  </span>
+              <% end %>
+            </div>
+
+            <input
+              type="hidden"
+              name="alert_timeout_sec"
+              id="alert-timeout-sec"
+              value={@alert_timeout_sec || "3"}
+            />
+          </div>
+        </div>
+
+        <div
+          id="stream-config-panel"
+          class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
+        >
+          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+            <h2 class="text-sm sm:text-base font-bold text-zinc-800">通道配置</h2>
+            <button
+              type="button"
+              phx-click="add_stream"
+              id="btn-add-stream-row"
+              class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+            >
+              添加
+            </button>
+          </div>
+
+          <div
+            :if={Enum.any?(@config_streams, fn s -> "smart" in String.split(to_string(s.model || ""), ",", trim: true) end)}
+            class="mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-800"
+          >
+            <div class="flex items-center gap-2">
+              <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">!</span>
+              <span>
+                已选择<strong>「标定识别」</strong>：请先在标定页拍照记住要识别的物体，保存后即可生效。
+              </span>
+            </div>
+            <.link
+              navigate={~p"/calibrate"}
+              class="shrink-0 rounded-md bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
+            >
+              前往标定页 →
+            </.link>
+          </div>
+
+          <div class="p-4 sm:p-5">
+            <div id="stream-rows-container" class="space-y-3">
+              <%= for {stream, idx} <- Enum.with_index(@config_streams) do %>
+                <% is_current = idx == @current_stream_idx %>
+                <%
+                  id_str = to_string(stream.stream_id || "")
+                  is_valid_id = Regex.match?(~r/^[a-zA-Z0-9_\-]+$/, id_str)
+                  is_empty_id = String.trim(id_str) == ""
+                  enabled_ids = String.split(to_string(stream.model || ""), ",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+                  row_cache = stream[:model_classes_cache] || %{}
+                  row_rules = rules_for_stream(@all_rules, stream.stream_id)
+                  row_rule_plc_cnt =
+                    row_rules
+                    |> Enum.flat_map(&bound_plc_operation_ids/1)
+                    |> Enum.uniq()
+                    |> length()
+                %>
+                <div class={"stream-row rounded-xl border transition-all overflow-hidden " <>
+                  if(is_current,
+                    do: "border-blue-400 ring-1 ring-blue-300/60 bg-blue-50/20 shadow-xs",
+                    else: "border-zinc-200 bg-white hover:border-zinc-300"
+                  )}>
+                  <input type="hidden" name={"streams[#{idx}][model]"} value={stream.model} />
+
+                  <!-- 宽屏单行（左:标识+RTSP | 中:已启用胶囊自然填满 | 右:操作按钮），普通屏自动两行 -->
+                  <div class="px-4 py-3 flex flex-wrap 2xl:flex-nowrap items-center gap-3 text-xs">
+                    <div class="flex items-center gap-2.5 flex-1 2xl:flex-none min-w-0 shrink-0">
+                      <div class="shrink-0 flex items-center gap-1.5">
+                        <span class="text-[11px] font-medium text-zinc-500 whitespace-nowrap">通道ID</span>
+                        <input
+                          type="text"
+                          name={"streams[#{idx}][stream_id]"}
+                          pattern="[a-zA-Z0-9_\-]+"
+                          title="流标识仅支持英文、数字、下划线及短横线组合，不允许中文"
+                          placeholder="如: cam_1"
+                          class={"input-stream-id w-28 rounded-md border px-2.5 py-1.5 font-mono text-xs font-semibold text-zinc-800 bg-white shadow-inner focus:outline-none focus:ring-1 " <>
+                            if(not is_empty_id and not is_valid_id,
+                              do: "border-rose-500 ring-1 ring-rose-500 focus:border-rose-500 focus:ring-rose-500 bg-rose-50/40",
+                              else: "border-zinc-300 focus:border-blue-500 focus:ring-blue-500"
+                            )}
+                          value={stream.stream_id}
+                        />
+                        <%= if not is_empty_id and not is_valid_id do %>
+                          <span class="text-[10px] text-rose-600 block mt-0.5 leading-tight font-sans">
+                            仅限英文/数字/_/-
+                          </span>
+                        <% end %>
+                      </div>
+
+                      <div class="flex-1 2xl:flex-none 2xl:w-80 min-w-[200px] flex items-center gap-1.5">
+                        <span class="text-[11px] font-medium text-zinc-500 whitespace-nowrap">RTSP</span>
+                        <input
+                          type="text"
+                          name={"streams[#{idx}][rtsp_url]"}
+                          placeholder="rtsp://..."
+                          class="input-stream-url w-full rounded-md border border-zinc-300 px-3 py-1.5 font-mono text-xs text-zinc-800 bg-white shadow-inner focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                          value={stream.rtsp_url}
+                        />
+                      </div>
+                    </div>
+
+                    <!-- 宽屏中间：已启用模型胶囊自然填满 -->
+                    <div class="hidden 2xl:flex flex-1 flex-wrap items-center justify-start gap-1.5 min-w-0">
+                      <%= if enabled_ids == [] do %>
+                        <span class="text-[11px] text-zinc-400">
+                          未选择检测类型
+                        </span>
+                      <% else %>
+                        <%= for mid <- enabled_ids do %>
+                          <% m_info = Enum.find(@all_models, &(&1.id == mid)) %>
+                          <% m_valid = if(m_info, do: MapSet.new(Enum.map(m_info.classes || [], & &1.id)), else: MapSet.new()) %>
+                          <% m_raw = if(is_current and to_string(@active_model) == mid, do: @selected_classes, else: Map.get(row_cache, mid, [])) %>
+                          <% m_cnt = Enum.count(m_raw, &MapSet.member?(m_valid, &1)) %>
+                          <button
+                            type="button"
+                            phx-click="select_stream_to_config"
+                            phx-value-index={idx}
+                            phx-value-panel="classes"
+                            class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                          >
+                            <span>{if m_info, do: m_info.name, else: mid}</span>
+                            <span class="font-mono text-[10px] text-emerald-700 bg-emerald-100/80 px-1 rounded-full">{m_cnt}</span>
+                          </button>
+                        <% end %>
+                      <% end %>
+                    </div>
+
+                    <div class="ml-auto 2xl:ml-0 flex flex-wrap items-center gap-2.5 shrink-0">
+                      <label class="inline-flex items-center gap-1.5 cursor-pointer" title="开启或关闭该通道的AI目标与事件检测">
+                        <input type="hidden" name={"streams[#{idx}][enabled]"} value="false" />
+                        <input
+                          type="checkbox"
+                          name={"streams[#{idx}][enabled]"}
+                          value="true"
+                          checked={stream.enabled}
+                          phx-click="toggle_stream_enabled"
+                          phx-value-index={idx}
+                          phx-value-enabled={to_string(!stream.enabled)}
+                          class="sr-only peer"
+                        />
+                        <div class="relative w-9 h-5 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                        <span class="text-[11px] font-medium text-zinc-500">检测</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        phx-click="select_stream_to_config"
+                        phx-value-index={idx}
+                        phx-value-panel="classes"
+                        class={"inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap " <>
+                          if(is_current and Map.get(assigns, :active_panel, :classes) == :classes,
+                            do: "bg-blue-600 text-white shadow-xs",
+                            else: "bg-zinc-100 text-zinc-700 hover:bg-blue-50 hover:text-blue-700 border border-zinc-200"
+                          )}
+                      >
+                        <span>配置检测</span>
+                        <span class={"text-[10px] px-1 rounded " <> if(is_current and Map.get(assigns, :active_panel, :classes) == :classes, do: "bg-blue-700 text-white", else: "bg-zinc-200 text-zinc-600")}>
+                          {length(stream.selected_classes || [])}项
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        phx-click="select_stream_to_config"
+                        phx-value-index={idx}
+                        phx-value-panel="behavior"
+                        class={"inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap " <>
+                          if(is_current and Map.get(assigns, :active_panel) == :behavior,
+                            do: "bg-blue-600 text-white shadow-xs",
+                            else: "bg-zinc-100 text-zinc-700 hover:bg-blue-50 hover:text-blue-700 border border-zinc-200"
+                          )}
+                      >
+                        <span>配置行为</span>
+                        <span class={"text-[10px] px-1 rounded " <> if(is_current and Map.get(assigns, :active_panel) == :behavior, do: "bg-blue-700 text-white", else: "bg-zinc-200 text-zinc-600")}>
+                          {row_rule_plc_cnt}绑定
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        phx-click="remove_stream"
+                        phx-value-index={idx}
+                        class="btn-remove-row rounded-md border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 hover:border-red-300 px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                        title="删除此路直播流通道"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 普通屏第二行：已启用模型胶囊（左对齐） -->
+                  <div class="2xl:hidden px-4 py-2 bg-zinc-50/70 border-t border-zinc-100 flex flex-wrap items-center justify-start gap-1.5 text-xs text-left">
+                    <span class="text-[11px] text-zinc-500 mr-1">已启用:</span>
+                    <%= if enabled_ids == [] do %>
+                      <span class="text-[11px] text-zinc-400">
+                        未选择检测类型
+                      </span>
+                    <% else %>
+                      <%= for mid <- enabled_ids do %>
+                        <% m_info = Enum.find(@all_models, &(&1.id == mid)) %>
+                        <% m_valid = if(m_info, do: MapSet.new(Enum.map(m_info.classes || [], & &1.id)), else: MapSet.new()) %>
+                        <% m_raw = if(is_current and to_string(@active_model) == mid, do: @selected_classes, else: Map.get(row_cache, mid, [])) %>
+                        <% m_cnt = Enum.count(m_raw, &MapSet.member?(m_valid, &1)) %>
+                        <button
+                          type="button"
+                          phx-click="select_stream_to_config"
+                          phx-value-index={idx}
+                          phx-value-panel="classes"
+                          class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <span>{if m_info, do: m_info.name, else: mid}</span>
+                          <span class="font-mono text-[10px] text-emerald-700 bg-emerald-100/80 px-1 rounded-full">{m_cnt}</span>
+                        </button>
+                      <% end %>
+                    <% end %>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          </div>
+        </div>
+
+        <%= if is_integer(@current_stream_idx) and @current_stream_idx < length(@config_streams) do %>
+          <% current_stream = Enum.at(@config_streams, @current_stream_idx) %>
+          <% current_model_meta = Web.ModelLoader.get_model(@active_model) %>
+          <%
+            active_panel = Map.get(assigns, :active_panel, :classes)
+            stream_rules = rules_for_stream(@all_rules, current_stream.stream_id)
+          %>
+          <%= if active_panel == :behavior do %>
+          <div
+            id="stream-behavior-panel"
+            class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
+          >
+            <div class="px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <span class={"w-2.5 h-2.5 rounded-full " <> if(stream_rules != [] and @plc_devices != [], do: "bg-blue-600", else: "bg-amber-500")}></span>
+                <h2 class="text-sm sm:text-base font-bold text-zinc-800">
+                  通道 <span class="text-blue-700 font-mono">{current_stream.stream_id}</span> · 行为绑定
+                </h2>
+                <span class="text-[11px] text-zinc-500 hidden sm:inline">
+                  命中规则后自动执行绑定的 PLC 操作（即时生效）
+                </span>
+              </div>
+              <div class="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  id="btn-add-behavior-binding"
+                  phx-click="add_behavior_row"
+                  class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                >
+                  添加
+                </button>
+              </div>
+            </div>
+
+            <div class="p-5 text-xs">
+              <% rows = @behavior_rows || [] %>
+              <%= if rows == [] do %>
+                <div class="rounded-lg border border-dashed border-zinc-300 bg-zinc-50/40 py-8 text-center text-zinc-400">
+                  <span class="text-sm font-semibold text-zinc-600 block">当前通道暂未添加任何行为绑定</span>
+                  <span class="text-xs text-zinc-400 mt-1 block">点击右上角「添加」按钮，新增规则与 PLC 的绑定</span>
+                </div>
+              <% else %>
+                <div class="rounded-lg border border-zinc-200 overflow-hidden">
+                  <div class="px-4 py-2 bg-zinc-50 border-b border-zinc-200 grid grid-cols-[1fr_auto_1fr_auto] items-center gap-3 text-[11px] font-bold text-zinc-500">
+                    <div>触发规则</div>
+                    <div></div>
+                    <div>执行 PLC 操作</div>
+                    <div class="text-right">操作</div>
+                  </div>
+                  <div class="divide-y divide-zinc-100">
+                    <%= for {row, r_idx} <- Enum.with_index(rows) do %>
+                      <div class="px-4 py-2.5 bg-white hover:bg-zinc-50/60 grid grid-cols-[1fr_auto_1fr_auto] items-center gap-3">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <select
+                            name={"bindings[#{r_idx}][rule_id]"}
+                            class="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="" selected={row.rule_id == ""}>请选择规则</option>
+                            <%= for rule <- stream_rules do %>
+                              <option value={to_string(rule.id)} selected={row.rule_id == to_string(rule.id)}>
+                                {rule.name}{if rule.enabled, do: "", else: " (已停用)"}
+                              </option>
+                            <% end %>
+                          </select>
+                          <%= if row.rule_id != "" do %>
+                            <.link
+                              navigate={~p"/rules?#{%{edit: row.rule_id, return_to: "/config?stream=#{current_stream.stream_id}&panel=behavior"}}"}
+                              title="编辑该规则"
+                              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap"
+                            >
+                              编辑
+                            </.link>
+                          <% else %>
+                            <span class="shrink-0 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap select-none">
+                              编辑
+                            </span>
+                          <% end %>
+                        </div>
+
+                        <span class="text-zinc-300 font-mono select-none">──►</span>
+
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <select
+                            name={"bindings[#{r_idx}][operation_id]"}
+                            class="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="" selected={row.operation_id == ""}>请选择 PLC 操作</option>
+                            <%= for dev <- @plc_devices do %>
+                              <option value={dev.operation_id} selected={row.operation_id == dev.operation_id}>
+                                {if dev.name != "", do: "#{dev.name} (#{dev.operation_id})", else: dev.operation_id}
+                              </option>
+                            <% end %>
+                          </select>
+                          <%= if row.operation_id != "" do %>
+                            <.link
+                              navigate={~p"/plc?#{%{edit: row.operation_id, return_to: "/config?stream=#{current_stream.stream_id}&panel=behavior"}}"}
+                              title="编辑该 PLC 操作"
+                              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap"
+                            >
+                              编辑
+                            </.link>
+                          <% else %>
+                            <span class="shrink-0 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap select-none">
+                              编辑
+                            </span>
+                          <% end %>
+                        </div>
+
+                        <button
+                          type="button"
+                          phx-click="remove_behavior_row"
+                          phx-value-idx={r_idx}
+                          class="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-600 hover:bg-red-100 cursor-pointer whitespace-nowrap"
+                        >
+                          删除
+                        </button>
+                      </div>
+                    <% end %>
+                  </div>
+                </div>
+              <% end %>
+            </div>
+          </div>
+          <% end %>
+
+          <%= if active_panel in [:classes, :all] do %>
+          <div
+            id="industrial-classes-panel"
+          class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
+        >
+          <div class="px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <span class={"w-2.5 h-2.5 rounded-full " <> if(current_model_meta, do: "bg-blue-600", else: "bg-amber-500")}></span>
+              <h2 class="text-sm sm:text-base font-bold text-zinc-800">
+                通道 <span class="text-blue-700 font-mono">{current_stream.stream_id}</span>
+              </h2>
+              <% header_enabled = String.split(to_string(current_stream.model || ""), ",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq() %>
+              <%= if header_enabled != [] do %>
+                <%= for mid <- header_enabled do %>
+                  <% m_info = Enum.find(@all_models, &(&1.id == mid)) %>
+                  <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span>{if m_info, do: m_info.name, else: mid}</span>
+                  </span>
+                <% end %>
+              <% else %>
+                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200">
+                  <span>未选择</span>
+                </span>
+              <% end %>
+            </div>
+
+            <%= if current_model_meta do %>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-mono font-semibold px-2.5 py-1 rounded bg-zinc-200/70 text-zinc-700">
+                  <% header_valid = MapSet.new(Enum.map(@all_classes, & &1.id)) %>
+                  已选 {Enum.count(@selected_classes, &MapSet.member?(header_valid, &1))} / {length(@all_classes)} 项
+                </span>
+                <button
+                  type="button"
+                  phx-click="select_all_classes"
+                  class="inline-flex items-center rounded-md bg-blue-50 border border-blue-200 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  phx-click="clear_all_classes"
+                  class="inline-flex items-center rounded-md bg-zinc-100 border border-zinc-300 px-2.5 py-1 text-xs font-semibold text-zinc-600 hover:bg-zinc-200 transition-colors cursor-pointer"
+                >
+                  清空
+                </button>
+              </div>
+            <% else %>
+              <span class="text-xs font-mono text-zinc-500">
+                请先勾选检测类型
+              </span>
+            <% end %>
+          </div>
+
+          <!-- 多模型启用开关 + Tab 切换 -->
+          <% cs_enabled = String.split(to_string(current_stream.model || ""), ",", trim: true) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq() %>
+          <% cs_cache = current_stream[:model_classes_cache] || %{} %>
+          <div class="px-5 py-2.5 bg-zinc-50/70 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <%= for m <- @all_models do %>
+                <% is_on = m.id in cs_enabled %>
+                <% is_tab = to_string(@active_model) == m.id %>
+                <% tab_valid = MapSet.new(Enum.map(m.classes || [], & &1.id)) %>
+                <% tab_raw = if(is_tab, do: @selected_classes, else: Map.get(cs_cache, m.id, [])) %>
+                <% tab_sel_count = Enum.count(tab_raw, &MapSet.member?(tab_valid, &1)) %>
+                <div class={[
+                  "inline-flex items-center rounded-lg border text-xs transition-all overflow-hidden",
+                  cond do
+                    is_tab -> "border-blue-500 bg-blue-50 ring-1 ring-blue-400/40"
+                    is_on -> "border-emerald-300 bg-emerald-50/70"
+                    true -> "border-zinc-200 bg-white hover:border-zinc-300"
+                  end
+                ]}>
+                  <button
+                    type="button"
+                    phx-click="toggle_stream_model"
+                    phx-value-model={m.id}
+                    title={if is_on, do: "点击停用该检测类型", else: "点击启用该检测类型"}
+                    class="flex items-center pl-2.5 pr-1 py-1.5 cursor-pointer"
+                  >
+                    <span class={[
+                      "w-4 h-4 rounded flex items-center justify-center border text-[10px] font-bold transition-colors",
+                      if(is_on,
+                        do: "bg-emerald-600 border-emerald-600 text-white",
+                        else: "bg-white border-zinc-300 text-transparent hover:border-emerald-400"
+                      )
+                    ]}>
+                      ✓
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    phx-click="switch_model_tab"
+                    phx-value-model={m.id}
+                    class={[
+                      "pr-2.5 pl-1 py-1.5 font-semibold cursor-pointer flex items-center gap-1.5",
+                      if(is_tab, do: "text-blue-800", else: (if is_on, do: "text-emerald-800", else: "text-zinc-600"))
+                    ]}
+                  >
+                    <span>{m.name}</span>
+                    <span class={[
+                      "font-mono text-[10px] px-1.5 py-0.2 rounded-full",
+                      if(is_on and tab_sel_count > 0, do: "bg-emerald-600 text-white", else: "bg-zinc-200/80 text-zinc-600")
+                    ]}>
+                      {tab_sel_count}
+                    </span>
+                  </button>
+                </div>
+              <% end %>
+            </div>
+            <span class="text-[11px] text-zinc-400">可同时勾选多个类型（单路建议 1~2 个）</span>
+          </div>
+
+          <%= if current_model_meta do %>
+            <div class="px-5 py-2 bg-blue-50/60 border-b border-blue-100 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="font-bold">模型说明:</span>
+                <span>{current_model_meta.desc}</span>
+              </div>
+              <span :if={to_string(@active_model) == "smart"} class="text-[11px] text-blue-800">
+                如没有你期望的类型，请先前往
+                <.link
+                  navigate={~p"/calibrate"}
+                  class="inline-flex items-center font-bold text-blue-700 bg-blue-100/80 hover:bg-blue-200/80 border border-blue-300/70 rounded px-1.5 py-0.5 mx-0.5 transition-colors"
+                >
+                  标定页
+                </.link>
+                做数据标定
+              </span>
+            </div>
+          <% else %>
+            <div class="px-5 py-2 bg-amber-50/60 border-b border-amber-100 text-xs text-amber-900 flex items-center">
+              <div class="flex items-center gap-2">
+                <span class="font-bold">检测说明:</span>
+                <span>所有的检测都会应用在这个通道上</span>
+              </div>
+            </div>
+          <% end %>
+
+          <%= if current_model_meta do %>
+            <div class="px-5 pt-3.5 pb-2.5 bg-white border-b border-zinc-100 flex flex-wrap items-center justify-between gap-3">
+              <div class="relative flex-1 min-w-[240px] max-w-md">
+                <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-zinc-400">
+                  <svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </div>
+                <input
+                  type="text"
+                  name="class_search"
+                  id="class-search-input"
+                  value={@class_search}
+                  phx-change="search_classes"
+                  phx-keyup="search_classes"
+                  phx-debounce="100"
+                  placeholder="搜索当前模型的检测类别..."
+                  autocomplete="off"
+                  class="w-full pl-9 pr-8 py-1.5 text-xs text-zinc-800 placeholder-zinc-400 bg-zinc-50 border border-zinc-300 rounded-lg focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                />
+                <%= if @class_search != "" do %>
+                  <button
+                    type="button"
+                    phx-click="clear_search"
+                    title="清空搜索"
+                    class="absolute inset-y-0 right-0 pr-2.5 flex items-center text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                  >
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                      <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/>
+                    </svg>
+                  </button>
+                <% end %>
+              </div>
+
+              <%= if @class_search != "" do %>
+                <div class="flex items-center gap-2">
+                  <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700 bg-zinc-100 px-2.5 py-1 rounded-md border border-zinc-200">
+                    找到 <span class="font-bold font-mono text-zinc-900">{MapSet.size(@matched_class_ids)}</span> 项
+                  </span>
+                  <button
+                    type="button"
+                    phx-click="clear_search"
+                    class="text-xs text-zinc-500 hover:text-zinc-700 underline cursor-pointer"
+                  >
+                    清除
+                  </button>
+                </div>
+              <% end %>
+            </div>
+          <% end %>
+
+          <div class="p-5">
+            <%= if length(@all_classes) > 0 do %>
+              <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                <%= for cls <- @all_classes do %>
+                  <%
+                    is_matched = MapSet.member?(@matched_class_ids, cls.id)
+                    is_selected = cls.id in @selected_classes
+                    is_searching = @class_search != ""
+                  %>
+                  <div
+                    class={"group relative flex items-center justify-between p-2.5 rounded-lg border transition-all " <>
+                      cond do
+                        is_searching and is_matched and is_selected ->
+                          "bg-amber-50/95 border-amber-500 text-amber-950 ring-2 ring-amber-400 shadow-sm"
+
+                        is_searching and is_matched ->
+                          "bg-amber-50/90 border-amber-400 text-amber-900 ring-2 ring-amber-300 shadow-xs"
+
+                        is_searching and not is_matched ->
+                          "bg-zinc-50/30 border-zinc-200 text-zinc-400 opacity-40 hover:opacity-80"
+
+                        is_selected ->
+                          "bg-blue-50/80 border-blue-400 text-blue-900 shadow-xs ring-1 ring-blue-300/60"
+
+                        true ->
+                          "bg-zinc-50/50 border-zinc-200 text-zinc-600 hover:bg-zinc-100/70 hover:border-zinc-300"
+                      end}
+                  >
+                    <div
+                      phx-click="toggle_class"
+                      phx-value-id={cls.id}
+                      class="flex items-center gap-2 flex-1 min-w-0 cursor-pointer select-none py-0.5"
+                    >
+                      <div class={"w-4 h-4 rounded flex items-center justify-center border transition-colors shrink-0 " <>
+                        if(is_selected,
+                          do: "bg-blue-600 border-blue-600 text-white",
+                          else: "bg-white border-zinc-300 group-hover:border-zinc-400"
+                        )}>
+                        <%= if is_selected do %>
+                          <svg class="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                          </svg>
+                        <% end %>
+                      </div>
+
+                      <div class="flex flex-col min-w-0">
+                        <span class={"text-xs truncate leading-tight " <> if(is_searching and is_matched, do: "font-bold text-amber-950", else: "font-semibold")}>
+                          {cls.name}
+                        </span>
+                        <span class={"text-[10px] font-mono truncate leading-tight " <> if(is_searching and is_matched, do: "text-amber-700 font-medium", else: "text-zinc-400")}>
+                          {cls.code}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                <% end %>
+              </div>
+            <% else %>
+              <div class="py-10 text-center flex flex-col items-center justify-center text-zinc-400">
+                <svg class="w-10 h-10 mb-2 text-zinc-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                <span class="text-sm font-semibold text-zinc-700">暂未选择检测类型</span>
+                <span class="text-xs text-zinc-400 mt-1">请在上方勾选要启用的模型</span>
+              </div>
+            <% end %>
+          </div>
+        </div>
+        <% end %>
+        <% else %>
+          <div
+            id="industrial-classes-panel"
+            class="mb-5 bg-white rounded-xl border border-dashed border-zinc-300 p-8 text-center text-zinc-500 shadow-sm"
+          >
+            <div class="flex flex-col items-center justify-center py-6">
+              <div class="w-12 h-12 mb-3 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 border border-blue-100">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
+                </svg>
+              </div>
+              <span class="text-sm font-semibold text-zinc-700">未选择要配置的通道</span>
+              <span class="text-xs text-zinc-400 mt-1">点击上方任意通道的「配置检测」或「配置行为」按钮，即可在此处展开配置</span>
+            </div>
+          </div>
+        <% end %>
+
+        <div class="pt-2 flex items-center justify-end">
+          <button
+            type="submit"
+            id="btn-global-save"
+            class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 text-xs sm:text-sm font-bold transition-all cursor-pointer shadow-sm hover:shadow active:scale-[0.99]"
+          >
+            应用
+          </button>
+        </div>
+      </div>
+    </.form>
+  </div>
+</Layouts.app>

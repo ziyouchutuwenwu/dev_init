@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+BIN_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
+APP_ROOT=$(dirname "$BIN_DIR")
+if [ -z "${APP_NAME:-}" ]; then
+  REL_VSN=""
+  read -r _ REL_VSN _ < "$APP_ROOT/releases/start_erl.data" || true
+  for f in "$APP_ROOT/releases/$REL_VSN"/*.rel; do
+    [ -f "$f" ] && APP_NAME=$(basename "$f" .rel) && break
+  done
+fi
+
+exec "$BIN_DIR/$APP_NAME" daemon

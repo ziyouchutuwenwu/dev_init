@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+APP_NAME="<app_name>"
+DEPLOY_DIR="<deploy_dir>"
+DAEMON="$DEPLOY_DIR/bin/server_daemon"
+CTL="$DEPLOY_DIR/bin/$APP_NAME"
+
+case "${1:-}" in
+  start)
+    echo "Starting $APP_NAME..."
+    exec "$DAEMON"
+    ;;
+  stop)
+    echo "Stopping $APP_NAME..."
+    exec "$CTL" stop
+    ;;
+  restart)
+    "$CTL" stop || true
+    sleep 1
+    exec "$DAEMON"
+    ;;
+  status)
+    exec "$CTL" pid
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status}" >&2
+    exit 1
+    ;;
+esac
