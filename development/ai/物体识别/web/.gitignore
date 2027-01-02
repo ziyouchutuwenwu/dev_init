@@ -4,4 +4,5 @@
 /deps/
 /rel/overlays/native/*
 !/rel/overlays/native/.gitkeep
+mix.lock
 erl_crash.dump

@@ -374,15 +374,51 @@ defmodule WebWeb.RulesLive do
   @impl true
   def handle_event("update_plc", %{"plc" => params}, socket) do
     editor = socket.assigns.editor
-    plc = Map.merge(editor["plc"] || default_plc_form(), params)
+    old_plc = editor["plc"] || default_plc_form()
+    new_proto = params["protocol"] || old_plc["protocol"]
+    plc = Map.merge(old_plc, params)
+
+    plc =
+      if new_proto != old_plc["protocol"] do
+        case new_proto do
+          "s7" ->
+            plc |> Map.put("data_type", "byte")
+
+          "fins" ->
+            plc |> Map.put("data_type", "word") |> Map.put("port", "9600")
+
+          "ethernet_ip" ->
+            plc |> Map.put("data_type", "dint") |> Map.put("port", "44818")
+
+          "modbus_tcp" ->
+            plc |> Map.put("port", "502")
+
+          _ ->
+            plc
+        end
+      else
+        plc
+      end
+
     plc = Map.put(plc, "enabled", true)
-    {:noreply, assign(socket, :editor, Map.put(editor, "plc", plc))}
+    {:noreply, assign(socket, :editor, Map.put(editor, "plc", plc)) |> assign(:save_error, nil)}
   end
 
   @impl true
   def handle_event("save_rule", _params, socket) do
     editor = socket.assigns.editor
+    plc_form = editor["plc"] || default_plc_form()
 
+    case validate_plc_form(plc_form) do
+      {:error, msg} ->
+        {:noreply, socket |> assign(:save_error, msg) |> put_flash(:error, msg)}
+
+      :ok ->
+        do_save_rule(assign(socket, :save_error, nil), editor, plc_form)
+    end
+  end
+
+  defp do_save_rule(socket, editor, plc_form) do
     condition = %{
       "op" => editor["cond_op"] || "all",
       "items" => Enum.map(editor["cond_items"] || [], &encode_condition_item/1)
@@ -416,7 +452,7 @@ defmodule WebWeb.RulesLive do
 
     case res do
       {:ok, rule} ->
-        then_actions = sync_rule_plc(rule, editor["plc"] || default_plc_form())
+        then_actions = sync_rule_plc(rule, plc_form)
         {:ok, rule} = Rules.update_rule(rule, %{then_actions: then_actions})
         Web.Rules.Engine.reset_rule_state(rule.id)
 
@@ -432,7 +468,9 @@ defmodule WebWeb.RulesLive do
              socket
              |> reload_rules()
              |> assign(:plc_devices, PlcDevices.list_devices())
-             |> assign(:editing_id, nil)
+             |> assign(:editing_id, rule.id)
+             |> assign(:editor, rule_to_editor(rule))
+             |> assign(:last_saved_at, Calendar.strftime(DateTime.utc_now() |> DateTime.add(8 * 3600, :second), "%H:%M:%S"))
              |> put_flash(:info, "联动规则 [#{rule.name}] 已保存")}
         end
 
@@ -541,12 +579,146 @@ defmodule WebWeb.RulesLive do
     end
   end
 
+  defp validate_plc_form(plc) when is_map(plc) do
+    proto = to_string(plc["protocol"] || "modbus_tcp") |> String.trim()
+    val = plc["write_value"]
+
+    with :ok <- check_int_range(plc["min_interval_ms"], 0, 86_400_000, "最小间隔(ms)") do
+      case proto do
+        "s7" ->
+          with :ok <- check_ipv4(plc["ip"]),
+               :ok <- check_int_range(plc["rack"], 0, 15, "机架 (Rack)"),
+               :ok <- check_int_range(plc["slot"], 0, 31, "槽号 (Slot)"),
+               :ok <- check_int_range(plc["db_number"], 1, 65_535, "DB 块"),
+               :ok <- check_int_range(plc["start"], 0, 65_535, "偏移量") do
+            case to_string(plc["data_type"] || "byte") do
+              "byte" -> check_int_range(val, 0, 255, "S7 Byte 写入值")
+              "word" -> check_int_range(val, 0, 65_535, "S7 Word 写入值")
+              "dword" -> check_int_range(val, 0, 4_294_967_295, "S7 DWord 写入值")
+              "real" -> check_number(val, "S7 Real 写入值")
+              other -> {:error, "不支持的 S7 数据类型: #{other}"}
+            end
+          end
+
+        "modbus_tcp" ->
+          with :ok <- check_ipv4(plc["ip"]),
+               :ok <- check_int_range(plc["port"], 1, 65_535, "端口"),
+               :ok <- check_int_range(plc["slave_id"], 1, 247, "从站 ID"),
+               :ok <- check_int_range(plc["address"], 0, 65_535, "地址") do
+            check_modbus_value(plc["target_type"] || "coil", val)
+          end
+
+        "modbus_rtu" ->
+          with :ok <- check_non_empty(plc["serial_port"], "串口"),
+               :ok <- check_int_range(plc["baudrate"], 300, 921_600, "波特率"),
+               :ok <- check_enum(plc["parity"] || "none", ~w(none even odd), "校验位"),
+               :ok <- check_int_range(plc["slave_id"], 1, 247, "从站 ID"),
+               :ok <- check_int_range(plc["address"], 0, 65_535, "地址") do
+            check_modbus_value(plc["target_type"] || "coil", val)
+          end
+
+        "fins" ->
+          with :ok <- check_ipv4(plc["ip"]),
+               :ok <- check_int_range(plc["port"], 1, 65_535, "端口"),
+               :ok <- check_enum(plc["transport"] || "udp", ~w(udp tcp), "传输协议"),
+               :ok <- check_non_empty(plc["address"], "FINS 地址") do
+            case to_string(plc["data_type"] || "word") do
+              "bool" -> check_bool_or_bit(val, "FINS Bool 写入值")
+              "word" -> check_int_list_range(val, 0, 65_535, "FINS Word 写入值")
+              other -> {:error, "不支持的 FINS 数据类型: #{other}"}
+            end
+          end
+
+        "ethernet_ip" ->
+          with :ok <- check_ipv4(plc["ip"]),
+               :ok <- check_int_range(plc["port"], 1, 65_535, "端口"),
+               :ok <- check_non_empty(plc["tag_name"], "Tag 名称") do
+            case to_string(plc["data_type"] || "dint") do
+              "bool" -> check_bool_or_bit(val, "EtherNet/IP Bool 写入值")
+              "sint" -> check_int_range(val, -128, 127, "EtherNet/IP SINT 写入值")
+              "int" -> check_int_range(val, -32_768, 32_767, "EtherNet/IP INT 写入值")
+              "dint" -> check_int_range(val, -2_147_483_648, 2_147_483_647, "EtherNet/IP DINT 写入值")
+              "real" -> check_number(val, "EtherNet/IP Real 写入值")
+              other -> {:error, "不支持的 EtherNet/IP 数据类型: #{other}"}
+            end
+          end
+
+        other ->
+          {:error, "不支持的 PLC 协议: #{other}"}
+      end
+    end
+  end
+
+  defp check_modbus_value("coil", val), do: check_bool_or_bit(val, "Modbus 线圈写入值")
+  defp check_modbus_value("holding_register", val), do: check_int_list_range(val, 0, 65_535, "Modbus 保持寄存器写入值")
+  defp check_modbus_value(other, _val), do: {:error, "不支持的 Modbus 目标类型: #{other}"}
+
+  defp check_ipv4(ip) do
+    case Web.Plc.parse_ipv4(ip) do
+      {:ok, _} -> :ok
+      {:error, _} -> {:error, "PLC IP 格式不正确: #{inspect(ip)}"}
+    end
+  end
+
+  defp check_non_empty(val, label) do
+    if is_binary(val) and String.trim(val) != "", do: :ok, else: {:error, "#{label}不能为空"}
+  end
+
+  defp check_enum(val, allowed, label) do
+    if to_string(val) in allowed, do: :ok, else: {:error, "#{label}无效: #{val}"}
+  end
+
+  defp check_bool_or_bit(val, label) do
+    s = to_string(val || "") |> String.trim() |> String.downcase()
+    if s in ["0", "1", "true", "false"], do: :ok, else: {:error, "#{label}仅允许 0 或 1"}
+  end
+
+  defp check_number(val, label) do
+    case Web.Plc.parse_number(val) do
+      {:ok, _} -> :ok
+      {:error, _} -> {:error, "#{label}必须是合法数字"}
+    end
+  end
+
+  defp check_int_range(val, min_v, max_v, label) do
+    case Web.Plc.parse_int(val) do
+      {:ok, n} when n >= min_v and n <= max_v ->
+        :ok
+
+      {:ok, n} ->
+        {:error, "#{label}超出范围：#{n}（允许 #{min_v} ~ #{max_v}）"}
+
+      {:error, _} ->
+        {:error, "#{label}必须是整数（允许 #{min_v} ~ #{max_v}）"}
+    end
+  end
+
+  defp check_int_list_range(val, min_v, max_v, label) do
+    case Web.Plc.parse_int_list(val) do
+      {:ok, n} when is_integer(n) ->
+        if n >= min_v and n <= max_v,
+          do: :ok,
+          else: {:error, "#{label}超出范围：#{n}（允许 #{min_v} ~ #{max_v}）"}
+
+      {:ok, list} when is_list(list) ->
+        case Enum.find(list, fn n -> n < min_v or n > max_v end) do
+          nil -> :ok
+          bad -> {:error, "#{label}超出范围：#{bad}（允许 #{min_v} ~ #{max_v}）"}
+        end
+
+      {:error, _} ->
+        {:error, "#{label}必须是整数（允许 #{min_v} ~ #{max_v}）"}
+    end
+  end
+
   defp sync_rule_plc(%Rule{} = rule, plc_form) do
     op_id = "rule_#{rule.id}"
 
     conn_config =
       plc_form
       |> Map.drop(["enabled", "protocol", "min_interval_ms"])
+      |> Enum.reject(fn {k, _v} -> String.starts_with?(to_string(k), "_unused_") end)
+      |> Map.new()
 
     attrs = %{
       operation_id: op_id,
