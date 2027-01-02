@@ -69,12 +69,6 @@ defmodule WebWeb.Layouts do
               <.link navigate={~p"/calibrate"} id="nav-calibrate" class={nav_item_class(@active_tab == :calibrate)}>
                 标定
               </.link>
-              <.link navigate={~p"/rules"} id="nav-rules" class={nav_item_class(@active_tab == :rules)}>
-                规则
-              </.link>
-              <.link navigate={~p"/plc"} id="nav-plc" class={nav_item_class(@active_tab == :plc)}>
-                PLC
-              </.link>
             <% end %>
           </nav>
 
@@ -176,6 +170,30 @@ defmodule WebWeb.Layouts do
         <.icon name="hero-moon-micro" class="size-4 opacity-75 hover:opacity-100" />
       </button>
     </div>
+    """
+  end
+
+  attr :embedded, :boolean, default: false
+  attr :flash, :map, required: true
+  attr :page_title, :string, default: ""
+  attr :active_tab, :atom, required: true
+  attr :ui_locked, :boolean, default: false
+  slot :inner_block, required: true
+
+  def page_shell(assigns) do
+    ~H"""
+    <%= if @embedded do %>
+      <div>
+        {render_slot(@inner_block)}
+      </div>
+    <% else %>
+      <Layouts.app flash={@flash}>
+        <div class="w-full min-h-screen px-4 sm:px-6 lg:px-8 pb-6 bg-zinc-100">
+          <Layouts.topbar page_title={@page_title} active_tab={@active_tab} ui_locked={@ui_locked} />
+          {render_slot(@inner_block)}
+        </div>
+      </Layouts.app>
+    <% end %>
     """
   end
 end

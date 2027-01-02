@@ -1,18 +1,16 @@
 defmodule Web.Rules.ConditionEvaluator do
   @moduledoc """
-  Recursive JSON condition tree evaluator for visual detection rules.
+  Recursive JSON condition tree evaluator for single-frame visual detection rules.
 
   Supported combinators:
   - `"all"` (AND): all items must evaluate to true
   - `"any"` (OR): at least one item must evaluate to true
-  - `"seq"` (SEQ): all items must evaluate to true and match in order (by `hit_timestamps`)
   - `"not"` (NOT): negates `item` (or the `all` conjunction of `items`)
 
   Supported atomic condition types:
   - `"class_present"`: label present in detections (supports `min_count`, `max_count`, `min_conf`)
   - `"class_absent"`: label absent from detections (supports `min_conf`)
   - `"text_match"`: OCR / license plate text matches (`equals` | `contains` | `regex`)
-  - `"rule_hit"`: matches server atomic rule result (`rule_id` / `rule_name` / `alert_type`)
   """
 
   @spec evaluate(map() | nil, list(), map()) :: boolean()
@@ -42,38 +40,6 @@ defmodule Web.Rules.ConditionEvaluator do
 
   defp eval_combinator(%{"op" => "any", "items" => items}, detections, context) when is_list(items) do
     Enum.any?(items, &evaluate(&1, detections, context))
-  end
-
-  defp eval_combinator(%{"op" => "seq", "items" => items}, detections, context) when is_list(items) do
-    case items do
-      [] ->
-        false
-
-      list ->
-        if Enum.all?(list, &evaluate(&1, detections, context)) do
-          hit_timestamps = context[:hit_timestamps] || context["hit_timestamps"] || %{}
-          ordered_rule_timestamps =
-            Enum.map(list, fn
-              %{"type" => "rule_hit", "rule_id" => id} when id not in [nil, ""] ->
-                Map.get(hit_timestamps, to_string(id))
-
-              _ ->
-                :skip
-            end)
-            |> Enum.reject(&(&1 == :skip))
-
-          if length(ordered_rule_timestamps) <= 1 do
-            true
-          else
-            Enum.all?(ordered_rule_timestamps, &is_integer/1) and
-              ordered_rule_timestamps
-              |> Enum.chunk_every(2, 1, :discard)
-              |> Enum.all?(fn [t1, t2] -> t1 <= t2 end)
-          end
-        else
-          false
-        end
-    end
   end
 
   defp eval_combinator(%{"op" => "not"} = node, detections, context) do
@@ -139,29 +105,6 @@ defmodule Web.Rules.ConditionEvaluator do
     end
   end
 
-  defp eval_atom(%{"type" => "rule_hit"} = cond_map, detections, context) do
-    raw_target = to_string(cond_map["rule_id"] || cond_map["value"] || "") |> String.trim()
-    target = String.downcase(raw_target)
-
-    if target == "" do
-      false
-    else
-      hit_rule_ids = context[:hit_rule_ids] || context["hit_rule_ids"] || MapSet.new()
-      ctx_alert_type = to_string(context["alert_type"] || context[:alert_type] || "") |> String.downcase()
-
-      MapSet.member?(hit_rule_ids, raw_target) or
-        ctx_alert_type == target or
-        Enum.any?(detections, fn d ->
-          rule_id = to_string(d["rule_id"] || get_in_map(d["extra"], "rule_id") || "") |> String.downcase()
-          rule_name = to_string(d["rule_name"] || get_in_map(d["extra"], "rule_name") || "") |> String.downcase()
-          alert_type = to_string(d["alert_type"] || "") |> String.downcase()
-
-          rule_id == target or rule_name == target or alert_type == target or
-            (alert_type != "" and String.contains?(alert_type, target))
-        end)
-    end
-  end
-
   defp eval_atom(_, _detections, _context), do: false
 
   defp label_matches?(detection, target) when is_map(detection) do
@@ -224,9 +167,6 @@ defmodule Web.Rules.ConditionEvaluator do
   end
 
   defp text_matches?(text, _, expected), do: String.contains?(text, expected)
-
-  defp get_in_map(map, key) when is_map(map), do: Map.get(map, key)
-  defp get_in_map(_, _), do: nil
 
   defp parse_float(val, _default) when is_float(val), do: val
   defp parse_float(val, _default) when is_integer(val), do: val * 1.0

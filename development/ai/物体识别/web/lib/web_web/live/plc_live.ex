@@ -6,11 +6,13 @@ defmodule WebWeb.PlcLive do
   alias Web.Orm.Query.Settings
 
   @impl true
-  def mount(params, _session, socket) do
+  def mount(params, session, socket) do
+    params = if is_map(params), do: params, else: %{}
     if connected?(socket) do
       Phoenix.PubSub.subscribe(Web.PubSub, "plc_status")
     end
 
+    embedded? = session["embedded"] == true
     devices = PlcDevices.list_devices()
     statuses = Map.new(devices, fn d -> {d.operation_id, Web.Plc.device_status(d.operation_id)} end)
 
@@ -30,6 +32,7 @@ defmodule WebWeb.PlcLive do
 
     socket =
       socket
+      |> assign(:embedded, embedded?)
       |> assign(:page_title, "PLC")
       |> assign(:active_tab, :plc)
       |> assign(:ui_locked, Settings.ui_locked?())

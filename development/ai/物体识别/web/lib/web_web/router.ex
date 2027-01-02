@@ -45,4 +45,8 @@ defmodule WebWeb.Router do
     post "/calibrate/config", CalibrateController, :set_config
     post "/calibrate/reload", CalibrateController, :reload
   end
+
+  scope "/api", WebWeb do
+    post "/webrtc/:stream_id", WebrtcProxyController, :offer
+  end
 end

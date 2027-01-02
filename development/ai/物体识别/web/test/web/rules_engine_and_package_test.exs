@@ -107,89 +107,6 @@ defmodule Web.Rules.EngineAndPackageTest do
     assert PlcDevices.get_device_by_operation_id("op_1").name == "剔除"
   end
 
-  test "sequential rule1 then rule2 triggers composite rule_hit rule once and consumes hits" do
-    Phoenix.PubSub.subscribe(Web.PubSub, "alerts")
-
-    {:ok, r1} =
-      Rules.create_rule(%{
-        name: "规则1",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 2,
-        condition: %{
-          "op" => "all",
-          "items" => [
-            %{"type" => "class_present", "label" => "person"},
-            %{"type" => "class_present", "label" => "Hardhat"}
-          ]
-        },
-        then_actions: []
-      })
-
-    {:ok, r2} =
-      Rules.create_rule(%{
-        name: "规则2",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 3,
-        condition: %{
-          "op" => "all",
-          "items" => [
-            %{"type" => "class_present", "label" => "Mask"},
-            %{"type" => "class_present", "label" => "NO-Safety Vest"}
-          ]
-        },
-        then_actions: []
-      })
-
-    {:ok, trigger} =
-      Rules.create_rule(%{
-        name: "触发",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 0,
-        condition: %{
-          "op" => "all",
-          "items" => [
-            %{"type" => "rule_hit", "rule_id" => to_string(r1.id)},
-            %{"type" => "rule_hit", "rule_id" => to_string(r2.id)}
-          ]
-        },
-        then_actions: [%{"type" => "alert", "level" => "warning", "message" => "组合触发成功"}]
-      })
-
-    Web.Rules.Engine.reset_rule_state(r1.id)
-    Web.Rules.Engine.reset_rule_state(r2.id)
-    Web.Rules.Engine.reset_rule_state(trigger.id)
-
-    # Frame 1: only rule 1 matches -> must NOT fire trigger
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "person"}, %{"label" => "Hardhat"}]
-      })
-
-    refute_receive {:alert, %{alert_summary: "组合触发成功"}}, 200
-
-    # Frame 2: rule 2 matches within rule 1's 2s window -> MUST fire trigger
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "Mask"}, %{"label" => "NO-Safety Vest"}]
-      })
-
-    assert_receive {:alert, %{alert_summary: "组合触发成功"}}, 1000
-
-    # Frame 3: rule 2 matches again immediately -> consumed hit prevents double-fire
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "Mask"}, %{"label" => "NO-Safety Vest"}]
-      })
-
-    refute_receive {:alert, %{alert_summary: "组合触发成功"}}, 200
-  end
-
   test "PLC and Rules LiveViews mount and render", %{conn: conn} do
     {:ok, _plc_view, plc_html} = live(conn, ~p"/plc")
     assert plc_html =~ "PLC 操作列表"
@@ -198,7 +115,7 @@ defmodule Web.Rules.EngineAndPackageTest do
     assert rules_html =~ "视觉联动规则"
   end
 
-  test "rules page renders tree structure and supports moving rules up and down", %{conn: conn} do
+  test "rules page renders flat list per stream and supports moving rules up and down", %{conn: conn} do
     {:ok, r1} =
       Rules.create_rule(%{
         name: "第一条规则",
@@ -215,7 +132,7 @@ defmodule Web.Rules.EngineAndPackageTest do
         stream_id: "cam_rule",
         enabled: true,
         priority: 100,
-        condition: %{"op" => "all", "items" => [%{"type" => "rule_hit", "rule_id" => to_string(r1.id)}]},
+        condition: %{"op" => "all", "items" => [%{"type" => "class_present", "label" => "hardhat"}]},
         then_actions: []
       })
 
@@ -223,10 +140,7 @@ defmodule Web.Rules.EngineAndPackageTest do
     assert html =~ "rules-tree"
     assert html =~ "第一条规则"
     assert html =~ "第二条规则"
-    # 第一条规则已被第二条规则引用，在树中只渲染一次（位于第二条规则下面）
-    assert length(String.split(html, "第一条规则")) == 2
 
-    # 独立的第三条规则与第二条规则同为顶层节点，支持上下移动
     {:ok, r3} =
       Rules.create_rule(%{
         name: "第三条规则",
@@ -307,162 +221,5 @@ defmodule Web.Rules.EngineAndPackageTest do
 
     unbound = Rules.get_rule(rule.id)
     assert Rules.decode_then_actions(unbound) == []
-  end
-
-  test "seq combinator enforces ordered rule_hit sequence (r1 -> r2 fires, r2 -> r1 does not)" do
-    Phoenix.PubSub.subscribe(Web.PubSub, "alerts")
-
-    {:ok, r1} =
-      Rules.create_rule(%{
-        name: "盒子",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 5,
-        condition: %{"op" => "all", "items" => [%{"type" => "class_present", "label" => "box"}]},
-        then_actions: []
-      })
-
-    {:ok, r2} =
-      Rules.create_rule(%{
-        name: "钉子3个",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 5,
-        condition: %{
-          "op" => "all",
-          "items" => [%{"type" => "class_present", "label" => "nail", "min_count" => 3, "max_count" => 3}]
-        },
-        then_actions: []
-      })
-
-    {:ok, seq_rule} =
-      Rules.create_rule(%{
-        name: "先盒后钉",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 0,
-        condition: %{
-          "op" => "seq",
-          "items" => [
-            %{"type" => "rule_hit", "rule_id" => to_string(r1.id)},
-            %{"type" => "rule_hit", "rule_id" => to_string(r2.id)}
-          ]
-        },
-        then_actions: [%{"type" => "alert", "level" => "warning", "message" => "顺序触发成功"}]
-      })
-
-    Web.Rules.Engine.reset_rule_state(r1.id)
-    Web.Rules.Engine.reset_rule_state(r2.id)
-    Web.Rules.Engine.reset_rule_state(seq_rule.id)
-
-    # 错误顺序：先出现 3 个钉子，再出现盒子 -> 不应触发
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "nail"}, %{"label" => "nail"}, %{"label" => "nail"}]
-      })
-
-    Process.sleep(15)
-
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "box"}]
-      })
-
-    refute_receive {:alert, %{alert_summary: "顺序触发成功"}}, 200
-
-    # 清空后按正确顺序：先盒子，再恰好 3 个钉子 -> 应触发
-    Web.Rules.Engine.reset_rule_state(r1.id)
-    Web.Rules.Engine.reset_rule_state(r2.id)
-    Web.Rules.Engine.reset_rule_state(seq_rule.id)
-
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "box"}]
-      })
-
-    Process.sleep(15)
-
-    {:ok, 3} =
-      Web.Rules.Engine.evaluate_alert("cam_rule", %{
-        "model_id" => "anfang",
-        "detections" => [%{"label" => "nail"}, %{"label" => "nail"}, %{"label" => "nail"}]
-      })
-
-    assert_receive {:alert, %{alert_summary: "顺序触发成功"}}, 1000
-  end
-
-  test "seq relay state machine advances step-by-step and expires per step deadline" do
-    Phoenix.PubSub.subscribe(Web.PubSub, "alerts")
-
-    {:ok, a} =
-      Rules.create_rule(%{
-        name: "A",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 1,
-        condition: %{"op" => "all", "items" => [%{"type" => "class_present", "label" => "box"}]},
-        then_actions: []
-      })
-
-    {:ok, b} =
-      Rules.create_rule(%{
-        name: "B",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 1,
-        condition: %{"op" => "all", "items" => [%{"type" => "class_present", "label" => "nail"}]},
-        then_actions: []
-      })
-
-    {:ok, c} =
-      Rules.create_rule(%{
-        name: "C",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 1,
-        condition: %{"op" => "all", "items" => [%{"type" => "class_present", "label" => "wrench"}]},
-        then_actions: []
-      })
-
-    {:ok, seq_rule} =
-      Rules.create_rule(%{
-        name: "ABC接力",
-        stream_id: "cam_rule",
-        enabled: true,
-        cooldown_sec: 0,
-        condition: %{
-          "op" => "seq",
-          "items" => [
-            %{"type" => "rule_hit", "rule_id" => to_string(a.id)},
-            %{"type" => "rule_hit", "rule_id" => to_string(b.id)},
-            %{"type" => "rule_hit", "rule_id" => to_string(c.id)}
-          ]
-        },
-        then_actions: [%{"type" => "alert", "level" => "warning", "message" => "接力触发成功"}]
-      })
-
-    Enum.each([a, b, c, seq_rule], &Web.Rules.Engine.reset_rule_state(&1.id))
-
-    # t=0: A hits (deadline for B = t+1000ms)
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "box"}]})
-    # t=650ms: B hits (within A's 1s; deadline for C = t+1000ms = 1650ms)
-    Process.sleep(650)
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "nail"}]})
-    refute_receive {:alert, %{alert_summary: "接力触发成功"}}, 50
-    # t=1300ms: A's original 1s window has already elapsed, but B's 1s window is still active -> MUST TRIGGER!
-    Process.sleep(600)
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "wrench"}]})
-    assert_receive {:alert, %{alert_summary: "接力触发成功"}}, 1000
-
-    # Timeout case: A hits, wait > 1s, then B and C hit -> must NOT trigger
-    Enum.each([a, b, c, seq_rule], &Web.Rules.Engine.reset_rule_state(&1.id))
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "box"}]})
-    Process.sleep(1150)
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "nail"}]})
-    {:ok, 4} = Web.Rules.Engine.evaluate_alert("cam_rule", %{"model_id" => "anfang", "detections" => [%{"label" => "wrench"}]})
-    refute_receive {:alert, %{alert_summary: "接力触发成功"}}, 200
   end
 end

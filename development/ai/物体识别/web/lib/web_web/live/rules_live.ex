@@ -8,10 +8,21 @@ defmodule WebWeb.RulesLive do
   alias Web.Orm.Query.Streams
 
   @impl true
-  def mount(params, _session, socket) do
+  def mount(params, session, socket) do
+    params = if is_map(params), do: params, else: %{}
+    embedded? = session["embedded"] == true
     streams = Streams.list_streams()
     plc_devices = PlcDevices.list_devices()
-    rules = Rules.list_rules()
+    all_rules = Rules.list_rules()
+    filter_stream_id = to_string(session["stream_id"] || "all")
+
+    rules =
+      if filter_stream_id == "all" or filter_stream_id == "" do
+        all_rules
+      else
+        Rules.list_rules_by_stream(filter_stream_id)
+      end
+
     {editing_id, editor} =
       case params["edit"] do
         id_str when is_binary(id_str) and id_str != "" ->
@@ -30,14 +41,15 @@ defmodule WebWeb.RulesLive do
 
     socket =
       socket
+      |> assign(:embedded, embedded?)
       |> assign(:page_title, "规则")
       |> assign(:active_tab, :rules)
       |> assign(:ui_locked, Settings.ui_locked?())
       |> assign(:stream_list, streams)
       |> assign(:plc_devices, plc_devices)
-      |> assign(:filter_stream_id, "all")
+      |> assign(:filter_stream_id, filter_stream_id)
       |> assign(:rules, rules)
-      |> assign(:all_rules, rules)
+      |> assign(:all_rules, all_rules)
       |> assign(:collapsed_streams, collapsed_streams)
       |> assign(:editing_id, editing_id)
       |> assign(:return_to, return_to)
@@ -63,10 +75,20 @@ defmodule WebWeb.RulesLive do
   @impl true
   def handle_event("new_rule", _params, socket) do
     editor = default_editor(socket.assigns.stream_list)
+    filter_sid = socket.assigns[:filter_stream_id]
+
+    editor =
+      if is_binary(filter_sid) and filter_sid not in ["", "all"] do
+        Map.put(editor, "stream_id", filter_sid)
+      else
+        editor
+      end
+
     available_classes = classes_for_stream(socket.assigns.stream_list, editor["stream_id"])
 
     {:noreply,
      socket
+     |> assign(:plc_devices, PlcDevices.list_devices())
      |> assign(:editing_id, :new)
      |> assign(:show_advanced, false)
      |> assign(:editor, editor)
@@ -90,6 +112,7 @@ defmodule WebWeb.RulesLive do
 
         {:noreply,
          socket
+         |> assign(:plc_devices, PlcDevices.list_devices())
          |> assign(:editing_id, rule.id)
          |> assign(:editor, editor)
          |> assign(:available_classes, available_classes)}
@@ -172,8 +195,9 @@ defmodule WebWeb.RulesLive do
 
       rule ->
         Web.Rules.Engine.reset_rule_state(rule.id)
+        cleanup_rule_plc(rule.id)
         Rules.delete_rule(rule)
-        {:noreply, socket |> reload_rules() |> put_flash(:info, "已删除规则 [#{rule.name}]")}
+        {:noreply, socket |> reload_rules() |> assign(:plc_devices, PlcDevices.list_devices()) |> put_flash(:info, "已删除联动规则 [#{rule.name}]")}
     end
   end
 
@@ -196,20 +220,6 @@ defmodule WebWeb.RulesLive do
     editor = socket.assigns.editor
     first_label = first_class_id(socket.assigns.available_classes)
     items = editor["cond_items"] ++ [default_condition_item(first_label)]
-    {:noreply, assign(socket, :editor, Map.put(editor, "cond_items", items))}
-  end
-
-  @impl true
-  def handle_event("add_rule_condition", _params, socket) do
-    editor = socket.assigns.editor
-    first_rule_id =
-      case selectable_rules(socket.assigns.all_rules, socket.assigns.editing_id) do
-        [r | _] -> to_string(r.id)
-        _ -> ""
-      end
-
-    item = Map.merge(default_condition_item(), %{"type" => "rule_hit", "rule_id" => first_rule_id})
-    items = editor["cond_items"] ++ [item]
     {:noreply, assign(socket, :editor, Map.put(editor, "cond_items", items))}
   end
 
@@ -362,6 +372,14 @@ defmodule WebWeb.RulesLive do
   end
 
   @impl true
+  def handle_event("update_plc", %{"plc" => params}, socket) do
+    editor = socket.assigns.editor
+    plc = Map.merge(editor["plc"] || default_plc_form(), params)
+    plc = Map.put(plc, "enabled", true)
+    {:noreply, assign(socket, :editor, Map.put(editor, "plc", plc))}
+  end
+
+  @impl true
   def handle_event("save_rule", _params, socket) do
     editor = socket.assigns.editor
 
@@ -398,21 +416,24 @@ defmodule WebWeb.RulesLive do
 
     case res do
       {:ok, rule} ->
+        then_actions = sync_rule_plc(rule, editor["plc"] || default_plc_form())
+        {:ok, rule} = Rules.update_rule(rule, %{then_actions: then_actions})
         Web.Rules.Engine.reset_rule_state(rule.id)
 
         case socket.assigns[:return_to] do
           path when is_binary(path) and path != "" ->
             {:noreply,
              socket
-             |> put_flash(:info, "规则 [#{rule.name}] 已保存")
+             |> put_flash(:info, "联动规则 [#{rule.name}] 已保存")
              |> push_navigate(to: path)}
 
           _ ->
             {:noreply,
              socket
              |> reload_rules()
+             |> assign(:plc_devices, PlcDevices.list_devices())
              |> assign(:editing_id, nil)
-             |> put_flash(:info, "规则 [#{rule.name}] 已保存")}
+             |> put_flash(:info, "联动规则 [#{rule.name}] 已保存")}
         end
 
       {:error, %Ecto.Changeset{} = cs} ->
@@ -464,8 +485,100 @@ defmodule WebWeb.RulesLive do
       "cond_op" => "all",
       "cond_items" => [default_condition_item(first_label)],
       "then_actions" => [],
-      "else_actions" => []
+      "else_actions" => [],
+      "plc" => default_plc_form()
     }
+  end
+
+  defp default_plc_form do
+    %{
+      "enabled" => true,
+      "protocol" => "modbus_tcp",
+      "ip" => "192.168.88.20",
+      "port" => "502",
+      "slave_id" => "1",
+      "target_type" => "coil",
+      "address" => "0",
+      "write_value" => "1",
+      "rack" => "0",
+      "slot" => "1",
+      "db_number" => "1",
+      "start" => "0",
+      "data_type" => "byte",
+      "tag_name" => "",
+      "serial_port" => "/dev/ttyUSB0",
+      "baudrate" => "9600",
+      "parity" => "none",
+      "transport" => "udp",
+      "route_path" => "",
+      "min_interval_ms" => "500"
+    }
+  end
+
+  defp load_rule_plc_form(%Rule{} = rule) do
+    op_id =
+      rule
+      |> Rules.decode_then_actions()
+      |> Enum.find(&(&1["type"] == "plc_write"))
+      |> case do
+        %{"operation_id" => id} when is_binary(id) and id != "" -> id
+        %{"plc_id" => id} when is_binary(id) and id != "" -> id
+        _ -> "rule_#{rule.id}"
+      end
+
+    case PlcDevices.get_device_by_operation_id(op_id) do
+      %Web.Orm.Entity.PlcDevice{} = d ->
+        cfg = PlcDevices.decode_conn_config(d)
+
+        default_plc_form()
+        |> Map.merge(Map.new(cfg, fn {k, v} -> {to_string(k), to_string(v || "")} end))
+        |> Map.put("protocol", d.protocol)
+        |> Map.put("enabled", d.enabled)
+        |> Map.put("min_interval_ms", to_string(d.min_interval_ms || 0))
+
+      nil ->
+        Map.put(default_plc_form(), "enabled", false)
+    end
+  end
+
+  defp sync_rule_plc(%Rule{} = rule, plc_form) do
+    op_id = "rule_#{rule.id}"
+
+    conn_config =
+      plc_form
+      |> Map.drop(["enabled", "protocol", "min_interval_ms"])
+
+    attrs = %{
+      operation_id: op_id,
+      name: if(String.trim(to_string(rule.name || "")) != "", do: rule.name, else: op_id),
+      protocol: to_string(plc_form["protocol"] || "modbus_tcp"),
+      enabled: true,
+      min_interval_ms: parse_int(plc_form["min_interval_ms"], 500),
+      conn_config: conn_config
+    }
+
+    res =
+      case PlcDevices.get_device_by_operation_id(op_id) do
+        nil -> PlcDevices.create_device(attrs)
+        existing -> PlcDevices.update_device(existing, attrs)
+      end
+
+    case res do
+      {:ok, dev} -> Web.Plc.reload_device(dev)
+      _ -> :ok
+    end
+
+    [%{"type" => "plc_write", "operation_id" => op_id}]
+  end
+
+  defp cleanup_rule_plc(rule_id) do
+    op_id = "rule_#{rule_id}"
+    Web.Plc.stop_device(op_id)
+
+    case PlcDevices.get_device_by_operation_id(op_id) do
+      nil -> :ok
+      dev -> PlcDevices.delete_device(dev)
+    end
   end
 
   defp default_condition_item(default_label \\ "") do
@@ -553,7 +666,8 @@ defmodule WebWeb.RulesLive do
       "cond_op" => cond_map["op"] || "all",
       "cond_items" => Enum.map(raw_items, &decode_condition_item/1),
       "then_actions" => Rules.decode_then_actions(rule) |> Enum.map(&stringify_map/1),
-      "else_actions" => Rules.decode_else_actions(rule) |> Enum.map(&stringify_map/1)
+      "else_actions" => Rules.decode_else_actions(rule) |> Enum.map(&stringify_map/1),
+      "plc" => load_rule_plc_form(rule)
     }
   end
 
@@ -639,10 +753,6 @@ defmodule WebWeb.RulesLive do
     }
   end
 
-  defp encode_condition_item(%{"type" => "rule_hit"} = item) do
-    %{"type" => "rule_hit", "rule_id" => item["rule_id"] || ""}
-  end
-
   defp encode_condition_item(item), do: Map.delete(item, "kind")
 
   defp stringify_map(map) when is_map(map) do
@@ -697,48 +807,24 @@ defmodule WebWeb.RulesLive do
   def action_type_label("webhook"), do: "Webhook"
   def action_type_label(other), do: other
 
-  def build_rule_tree(rules, all_rules) when is_list(rules) do
-    all_by_id = Map.new(all_rules, &{to_string(&1.id), &1})
-
+  def build_rule_tree(rules, _all_rules) when is_list(rules) do
     rules
     |> Enum.group_by(& &1.stream_id)
     |> Enum.sort_by(fn {sid, _} -> sid end)
     |> Enum.map(fn {stream_id, stream_rules} ->
-      stream_rule_ids = MapSet.new(stream_rules, &to_string(&1.id))
-
-      # 同通道内已被组合规则引用的子规则，只挂在组合规则下面展示，避免顶层重复出现
-      referenced_in_stream =
-        stream_rules
-        |> Enum.flat_map(fn r ->
-          r
-          |> Rules.decode_condition()
-          |> collect_referenced_rule_ids()
-          |> Enum.reject(&(&1 == to_string(r.id)))
-        end)
-        |> Enum.filter(&MapSet.member?(stream_rule_ids, &1))
-        |> MapSet.new()
-
-      top_rules =
-        case Enum.reject(stream_rules, &MapSet.member?(referenced_in_stream, to_string(&1.id))) do
-          [] -> stream_rules
-          list -> list
-        end
-
-      total_top = length(top_rules)
+      total_top = length(stream_rules)
 
       nodes =
-        top_rules
+        stream_rules
         |> Enum.with_index()
         |> Enum.map(fn {rule, idx} ->
-          children = build_rule_ref_children(rule, all_by_id, MapSet.new([to_string(rule.id)]))
-
           %{
             rule: rule,
             idx: idx,
             total: total_top,
             is_first: idx == 0,
             is_last: idx == total_top - 1,
-            children: children
+            children: []
           }
         end)
 
@@ -761,43 +847,89 @@ defmodule WebWeb.RulesLive do
     |> Enum.uniq()
     |> Enum.map(fn op_id ->
       case Map.get(dev_map, op_id) do
-        %{name: name} when is_binary(name) and name != "" -> "#{name} (#{op_id})"
-        _ -> op_id
+        %Web.Orm.Entity.PlcDevice{} = d ->
+          cfg = PlcDevices.decode_conn_config(d)
+          ip = cfg["ip"] || cfg["serial_port"] || ""
+          port = if cfg["port"] not in [nil, ""], do: ":#{cfg["port"]}", else: ""
+          val = cfg["write_value"] || ""
+
+          target =
+            case d.protocol do
+              "s7" -> "DB#{cfg["db_number"]}.#{cfg["start"]}"
+              "ethernet_ip" -> cfg["tag_name"] || ""
+              "fins" -> cfg["address"] || ""
+              _ -> "#{cfg["target_type"] || "coil"}##{cfg["address"] || "0"}"
+            end
+
+          "#{d.protocol} #{ip}#{port} #{target}=#{val}"
+
+        _ ->
+          op_id
       end
     end)
   end
 
-  defp build_rule_ref_children(%Rule{} = rule, all_by_id, visited) do
-    rule
-    |> Rules.decode_condition()
-    |> collect_referenced_rule_ids()
-    |> Enum.uniq()
-    |> Enum.reject(&MapSet.member?(visited, &1))
-    |> Enum.flat_map(fn ref_id ->
-      case Map.get(all_by_id, ref_id) do
-        nil ->
-          []
+  def condition_summary(%Rule{} = rule) do
+    cond_map = Rules.decode_condition(rule)
+    sep = if cond_map["op"] == "any", do: " 或 ", else: " 且 "
+    items = cond_map["items"] || []
+    label_map = Web.ModelLoader.label_display_map()
 
-        child_rule ->
-          next_visited = MapSet.put(visited, ref_id)
-          [%{rule: child_rule, children: build_rule_ref_children(child_rule, all_by_id, next_visited)}]
+    parts =
+      items
+      |> Enum.map(&format_cond_atom(&1, label_map))
+      |> Enum.reject(&(&1 == ""))
+
+    case parts do
+      [] -> "未配置条件"
+      list -> Enum.join(list, sep)
+    end
+  end
+
+  defp display_label(raw, label_map) do
+    id = to_string(raw || "")
+    lower = String.downcase(id)
+
+    label_map[id] ||
+      label_map[lower] ||
+      label_map[String.replace(lower, "_", "-")] ||
+      label_map[String.replace(lower, "-", "_")] ||
+      id
+  end
+
+  defp format_cond_atom(%{"type" => "class_present"} = item, label_map) do
+    label = display_label(item["label"], label_map)
+    min_c = parse_int(item["min_count"], 1)
+    max_c = parse_optional_int(item["max_count"])
+
+    count_str =
+      cond do
+        is_nil(max_c) and min_c > 1 -> " ≥#{min_c}"
+        min_c == 0 and not is_nil(max_c) -> " ≤#{max_c}"
+        min_c == max_c and min_c > 1 -> " =#{min_c}"
+        not is_nil(max_c) and min_c != max_c -> " #{min_c}~#{max_c}"
+        true -> ""
       end
-    end)
+
+    "检测到 #{label}#{count_str}"
   end
 
-  defp collect_referenced_rule_ids(%{"type" => "rule_hit", "rule_id" => id}) when id not in [nil, ""] do
-    [to_string(id)]
+  defp format_cond_atom(%{"type" => "class_absent"} = item, label_map) do
+    "未检测到 #{display_label(item["label"], label_map)}"
   end
 
-  defp collect_referenced_rule_ids(%{"items" => items}) when is_list(items) do
-    Enum.flat_map(items, &collect_referenced_rule_ids/1)
+  defp format_cond_atom(%{"type" => "text_match"} = item, _label_map) do
+    op =
+      case item["operator"] do
+        "equals" -> "等于"
+        "regex" -> "正则"
+        _ -> "包含"
+      end
+
+    "文字#{op}「#{item["value"] || ""}」"
   end
 
-  defp collect_referenced_rule_ids(%{"item" => item}) when is_map(item) do
-    collect_referenced_rule_ids(item)
-  end
-
-  defp collect_referenced_rule_ids(_), do: []
+  defp format_cond_atom(_, _label_map), do: ""
 
   defp swap_list_item(list, idx, dir) when is_list(list) do
     target = if dir == "up", do: idx - 1, else: idx + 1

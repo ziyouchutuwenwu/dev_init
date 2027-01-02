@@ -8,34 +8,9 @@
           id="gateway-callback-config-panel"
           class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
         >
-          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
-            <h2 class="text-sm sm:text-base font-bold text-zinc-800">网关配置</h2>
-            <button
-              type="button"
-              id="btn-connect-gateway"
-              phx-click="connect_gateway"
-              class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-            >
-              连接
-            </button>
-          </div>
-
-          <div class="p-5 space-y-4 text-xs">
-            <div class="flex flex-wrap items-center gap-4">
-              <div class="flex items-center gap-2">
-                <label class="text-zinc-600 font-bold whitespace-nowrap">网关地址:</label>
-                <input
-                  type="url"
-                  name="gateway_url"
-                  id="server-base-url"
-                  value={@gateway_url}
-                  pattern="https?://.+"
-                  title="请输入以 http:// 或 https:// 开头的网关地址"
-                  placeholder="http://192.168.88.100:8181"
-                  class="w-72 sm:w-80 rounded-md border border-zinc-300 px-3 py-1.5 text-xs font-mono text-zinc-800 bg-white shadow-inner focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
-
+          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <h2 class="text-sm sm:text-base font-bold text-zinc-800">网关状态</h2>
               <%= case @gateway_status do %>
                 <% :connected -> %>
                   <span
@@ -71,30 +46,47 @@
                   </span>
               <% end %>
             </div>
-
-            <input
-              type="hidden"
-              name="alert_timeout_sec"
-              id="alert-timeout-sec"
-              value={@alert_timeout_sec || "3"}
-            />
+            <button
+              type="button"
+              id="btn-connect-gateway"
+              phx-click="connect_gateway"
+              class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+            >
+              重新检测
+            </button>
           </div>
+
+          <input
+            type="hidden"
+            name="alert_timeout_sec"
+            id="alert-timeout-sec"
+            value={@alert_timeout_sec || "3"}
+          />
         </div>
 
         <div
           id="stream-config-panel"
           class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
         >
-          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between">
+          <div class="px-5 py-3 bg-zinc-50 border-b border-zinc-200 flex items-center justify-between gap-3">
             <h2 class="text-sm sm:text-base font-bold text-zinc-800">通道配置</h2>
-            <button
-              type="button"
-              phx-click="add_stream"
-              id="btn-add-stream-row"
-              class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-            >
-              添加
-            </button>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                phx-click="add_stream"
+                id="btn-add-stream-row"
+                class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+              >
+                添加
+              </button>
+              <button
+                type="submit"
+                id="btn-global-save"
+                class="rounded-md bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+              >
+                应用
+              </button>
+            </div>
           </div>
 
           <div
@@ -247,9 +239,9 @@
                             else: "bg-zinc-100 text-zinc-700 hover:bg-blue-50 hover:text-blue-700 border border-zinc-200"
                           )}
                       >
-                        <span>配置行为</span>
+                        <span>联动规则</span>
                         <span class={"text-[10px] px-1 rounded " <> if(is_current and Map.get(assigns, :active_panel) == :behavior, do: "bg-blue-700 text-white", else: "bg-zinc-200 text-zinc-600")}>
-                          {row_rule_plc_cnt}绑定
+                          {row_rule_plc_cnt}组
                         </span>
                       </button>
 
@@ -302,126 +294,7 @@
           <% current_model_meta = Web.ModelLoader.get_model(@active_model) %>
           <%
             active_panel = Map.get(assigns, :active_panel, :classes)
-            stream_rules = rules_for_stream(@all_rules, current_stream.stream_id)
           %>
-          <%= if active_panel == :behavior do %>
-          <div
-            id="stream-behavior-panel"
-            class="mb-5 bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden"
-          >
-            <div class="px-5 py-3.5 bg-zinc-50 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-2.5">
-                <span class={"w-2.5 h-2.5 rounded-full " <> if(stream_rules != [] and @plc_devices != [], do: "bg-blue-600", else: "bg-amber-500")}></span>
-                <h2 class="text-sm sm:text-base font-bold text-zinc-800">
-                  通道 <span class="text-blue-700 font-mono">{current_stream.stream_id}</span> · 行为绑定
-                </h2>
-                <span class="text-[11px] text-zinc-500 hidden sm:inline">
-                  命中规则后自动执行绑定的 PLC 操作（即时生效）
-                </span>
-              </div>
-              <div class="flex items-center gap-2 text-xs">
-                <button
-                  type="button"
-                  id="btn-add-behavior-binding"
-                  phx-click="add_behavior_row"
-                  class="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-                >
-                  添加
-                </button>
-              </div>
-            </div>
-
-            <div class="p-5 text-xs">
-              <% rows = @behavior_rows || [] %>
-              <%= if rows == [] do %>
-                <div class="rounded-lg border border-dashed border-zinc-300 bg-zinc-50/40 py-8 text-center text-zinc-400">
-                  <span class="text-sm font-semibold text-zinc-600 block">当前通道暂未添加任何行为绑定</span>
-                  <span class="text-xs text-zinc-400 mt-1 block">点击右上角「添加」按钮，新增规则与 PLC 的绑定</span>
-                </div>
-              <% else %>
-                <div class="rounded-lg border border-zinc-200 overflow-hidden">
-                  <div class="px-4 py-2 bg-zinc-50 border-b border-zinc-200 grid grid-cols-[1fr_auto_1fr_auto] items-center gap-3 text-[11px] font-bold text-zinc-500">
-                    <div>触发规则</div>
-                    <div></div>
-                    <div>执行 PLC 操作</div>
-                    <div class="text-right">操作</div>
-                  </div>
-                  <div class="divide-y divide-zinc-100">
-                    <%= for {row, r_idx} <- Enum.with_index(rows) do %>
-                      <div class="px-4 py-2.5 bg-white hover:bg-zinc-50/60 grid grid-cols-[1fr_auto_1fr_auto] items-center gap-3">
-                        <div class="flex items-center gap-1.5 min-w-0">
-                          <select
-                            name={"bindings[#{r_idx}][rule_id]"}
-                            class="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="" selected={row.rule_id == ""}>请选择规则</option>
-                            <%= for rule <- stream_rules do %>
-                              <option value={to_string(rule.id)} selected={row.rule_id == to_string(rule.id)}>
-                                {rule.name}{if rule.enabled, do: "", else: " (已停用)"}
-                              </option>
-                            <% end %>
-                          </select>
-                          <%= if row.rule_id != "" do %>
-                            <.link
-                              navigate={~p"/rules?#{%{edit: row.rule_id, return_to: "/config?stream=#{current_stream.stream_id}&panel=behavior"}}"}
-                              title="编辑该规则"
-                              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap"
-                            >
-                              编辑
-                            </.link>
-                          <% else %>
-                            <span class="shrink-0 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap select-none">
-                              编辑
-                            </span>
-                          <% end %>
-                        </div>
-
-                        <span class="text-zinc-300 font-mono select-none">──►</span>
-
-                        <div class="flex items-center gap-1.5 min-w-0">
-                          <select
-                            name={"bindings[#{r_idx}][operation_id]"}
-                            class="flex-1 min-w-0 rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="" selected={row.operation_id == ""}>请选择 PLC 操作</option>
-                            <%= for dev <- @plc_devices do %>
-                              <option value={dev.operation_id} selected={row.operation_id == dev.operation_id}>
-                                {if dev.name != "", do: "#{dev.name} (#{dev.operation_id})", else: dev.operation_id}
-                              </option>
-                            <% end %>
-                          </select>
-                          <%= if row.operation_id != "" do %>
-                            <.link
-                              navigate={~p"/plc?#{%{edit: row.operation_id, return_to: "/config?stream=#{current_stream.stream_id}&panel=behavior"}}"}
-                              title="编辑该 PLC 操作"
-                              class="shrink-0 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap"
-                            >
-                              编辑
-                            </.link>
-                          <% else %>
-                            <span class="shrink-0 rounded-md border border-zinc-100 bg-zinc-50 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap select-none">
-                              编辑
-                            </span>
-                          <% end %>
-                        </div>
-
-                        <button
-                          type="button"
-                          phx-click="remove_behavior_row"
-                          phx-value-idx={r_idx}
-                          class="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-600 hover:bg-red-100 cursor-pointer whitespace-nowrap"
-                        >
-                          删除
-                        </button>
-                      </div>
-                    <% end %>
-                  </div>
-                </div>
-              <% end %>
-            </div>
-          </div>
-          <% end %>
-
           <%= if active_panel in [:classes, :all] do %>
           <div
             id="industrial-classes-panel"
@@ -609,9 +482,20 @@
                   </button>
                 </div>
               <% end %>
+
+              <button
+                type="button"
+                id="btn-toggle-classes"
+                phx-click="toggle_classes_expanded"
+                class="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 hover:bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-700 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <span>{if Map.get(assigns, :classes_expanded, false) or @class_search != "", do: "收起列表", else: "展开列表"} ({length(@all_classes)} 项)</span>
+                <span class={"text-[10px] text-zinc-400 transition-transform inline-block " <> if(Map.get(assigns, :classes_expanded, false) or @class_search != "", do: "rotate-180", else: "")}>▼</span>
+              </button>
             </div>
           <% end %>
 
+          <%= if Map.get(assigns, :classes_expanded, false) or @class_search != "" do %>
           <div class="p-5">
             <%= if length(@all_classes) > 0 do %>
               <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-3">
@@ -679,35 +563,27 @@
               </div>
             <% end %>
           </div>
+          <% end %>
         </div>
         <% end %>
-        <% else %>
-          <div
-            id="industrial-classes-panel"
-            class="mb-5 bg-white rounded-xl border border-dashed border-zinc-300 p-8 text-center text-zinc-500 shadow-sm"
-          >
-            <div class="flex flex-col items-center justify-center py-6">
-              <div class="w-12 h-12 mb-3 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 border border-blue-100">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-                </svg>
-              </div>
-              <span class="text-sm font-semibold text-zinc-700">未选择要配置的通道</span>
-              <span class="text-xs text-zinc-400 mt-1">点击上方任意通道的「配置检测」或「配置行为」按钮，即可在此处展开配置</span>
-            </div>
-          </div>
         <% end %>
-
-        <div class="pt-2 flex items-center justify-end">
-          <button
-            type="submit"
-            id="btn-global-save"
-            class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 text-xs sm:text-sm font-bold transition-all cursor-pointer shadow-sm hover:shadow active:scale-[0.99]"
-          >
-            应用
-          </button>
-        </div>
       </div>
     </.form>
+
+    <%= if is_integer(@current_stream_idx) and @current_stream_idx < length(@config_streams) and Map.get(assigns, :active_panel, :classes) == :behavior do %>
+    <%
+      saved_ids = Map.get(assigns, :saved_stream_ids, [])
+      rules_idx = @current_stream_idx
+      rules_stream_id =
+        cond do
+          is_integer(rules_idx) and rules_idx < length(saved_ids) -> Enum.at(saved_ids, rules_idx)
+          is_integer(rules_idx) and rules_idx < length(@config_streams) -> Enum.at(@config_streams, rules_idx).stream_id
+          true -> "all"
+        end
+    %>
+    <div id="config-rules-section" class="mb-5">
+      {live_render(@socket, WebWeb.RulesLive, id: "config-rules-panel-#{rules_stream_id}", session: %{"embedded" => true, "stream_id" => rules_stream_id})}
+    </div>
+    <% end %>
   </div>
 </Layouts.app>

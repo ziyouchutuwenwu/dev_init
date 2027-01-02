@@ -669,16 +669,7 @@ export class Player {
     setStreamConnectedState(this.streamId, true);
     let targetUrl = this.url ? this.url.trim() : "";
     if (!targetUrl || targetUrl.startsWith("/api/webrtc/")) {
-      const streamPath = targetUrl.startsWith("/api/webrtc/") ? targetUrl : `/api/webrtc/${this.streamId}`;
-      let base = "";
-      const grid = document.getElementById("stream-cards-grid");
-      if (grid && grid.getAttribute("data-gateway-url")) {
-        base = grid.getAttribute("data-gateway-url").trim().replace(/\/+$/, "");
-      }
-      if (!base && typeof window !== "undefined") {
-        base = `http://${window.location.hostname}:8181`;
-      }
-      targetUrl = `${base}${streamPath}`;
+      targetUrl = targetUrl.startsWith("/api/webrtc/") ? targetUrl : `/api/webrtc/${this.streamId}`;
     } else if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
       targetUrl = "http://" + targetUrl;
     }

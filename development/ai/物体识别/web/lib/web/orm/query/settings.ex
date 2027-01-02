@@ -27,10 +27,7 @@ defmodule Web.Orm.Query.Settings do
   end
 
   def get_gateway_url do
-    case get_setting("gateway_url") do
-      url when is_binary(url) and url != "" -> url
-      _ -> Application.get_env(:web, :gateway_url, "")
-    end
+    Application.get_env(:web, :gateway_url, "http://127.0.0.1:8181")
   end
 
   def set_gateway_url(url) when is_binary(url) do

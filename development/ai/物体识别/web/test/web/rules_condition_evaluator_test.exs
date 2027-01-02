@@ -61,21 +61,26 @@ defmodule Web.Rules.ConditionEvaluatorTest do
            )
   end
 
-  test "evaluates rule_hit and not combinator" do
-    detections = [
-      %{"label" => "person", "rule_id" => "rule_hardhat", "alert_type" => "未戴安全帽"}
-    ]
+  test "evaluates not combinator and rejects removed seq/rule_hit" do
+    detections = [%{"label" => "person", "confidence" => 0.9}]
 
     assert ConditionEvaluator.evaluate(
+             %{"op" => "not", "item" => %{"type" => "class_present", "label" => "hardhat"}},
+             detections
+           )
+
+    refute ConditionEvaluator.evaluate(
+             %{"op" => "not", "item" => %{"type" => "class_present", "label" => "person"}},
+             detections
+           )
+
+    refute ConditionEvaluator.evaluate(
              %{"type" => "rule_hit", "rule_id" => "rule_hardhat"},
              detections
            )
 
     refute ConditionEvaluator.evaluate(
-             %{
-               "op" => "not",
-               "item" => %{"type" => "rule_hit", "rule_id" => "rule_hardhat"}
-             },
+             %{"op" => "seq", "items" => [%{"type" => "class_present", "label" => "person"}]},
              detections
            )
   end

@@ -36,8 +36,10 @@ defmodule WebWeb.ConfigLive do
       |> assign(:alert_callback_url, Application.fetch_env!(:web, :alert_callback_url))
       |> assign(:alert_timeout_sec, Settings.get_alert_timeout_sec() || "3")
       |> assign(:config_streams, streams)
+      |> assign(:saved_stream_ids, Enum.map(streams, & &1.stream_id))
       |> assign(:current_stream_idx, nil)
       |> assign(:active_panel, :classes)
+      |> assign(:classes_expanded, false)
       |> assign(:all_models, all_models)
       |> assign(:plc_devices, plc_devices)
       |> assign(:all_rules, all_rules)
@@ -586,8 +588,42 @@ defmodule WebWeb.ConfigLive do
             |> Map.put(:plc_config, encode_plc_config(s[:plc] || s["plc"], s[:plc_config] || s["plc_config"]))
           end)
 
+        old_streams = Streams.list_streams()
+        old_by_id = Map.new(old_streams, fn s -> {s.id, s.stream_id} end)
+        old_by_idx = old_streams |> Enum.with_index() |> Map.new(fn {s, i} -> {i, s.stream_id} end)
+
+        renames =
+          updated_streams
+          |> Enum.with_index()
+          |> Enum.reduce([], fn {s, idx}, acc ->
+            old_sid =
+              case s[:id] || s["id"] do
+                nil -> Map.get(old_by_idx, idx)
+                id -> Map.get(old_by_id, id) || Map.get(old_by_idx, idx)
+              end
+
+            new_sid = to_string(s[:stream_id] || s["stream_id"] || "") |> String.trim()
+
+            if is_binary(old_sid) and old_sid != "" and new_sid != "" and old_sid != new_sid do
+              [{old_sid, new_sid} | acc]
+            else
+              acc
+            end
+          end)
+          |> Enum.uniq()
+
         case Streams.replace_all_streams(updated_streams) do
           {:ok, saved_streams} ->
+            Enum.each(renames, fn {old_sid, new_sid} ->
+              import Ecto.Query
+
+              Web.Repo.update_all(
+                from(r in Web.Orm.Entity.Rule, where: r.stream_id == ^old_sid),
+                set: [stream_id: new_sid]
+              )
+            end)
+
+            all_rules = Rules.list_rules()
             Web.Plc.sync_channels(saved_streams)
             pid = self()
 
@@ -662,6 +698,8 @@ defmodule WebWeb.ConfigLive do
              |> assign(:alert_callback_url, alert_callback_url)
              |> assign(:alert_timeout_sec, alert_timeout_sec)
              |> assign(:config_streams, normalized_saved)
+             |> assign(:saved_stream_ids, Enum.map(normalized_saved, & &1.stream_id))
+             |> assign(:all_rules, all_rules)
              |> assign(:current_stream_idx, current_idx)
              |> assign(:active_panel, socket.assigns[:active_panel] || :classes)
              |> assign(:active_model, active_model)
@@ -758,6 +796,11 @@ defmodule WebWeb.ConfigLive do
          |> assign(:gateway_url, gateway_url)
          |> assign(:gateway_status, :checking)}
     end
+  end
+
+  @impl true
+  def handle_event("toggle_classes_expanded", _params, socket) do
+    {:noreply, assign(socket, :classes_expanded, !Map.get(socket.assigns, :classes_expanded, false))}
   end
 
   @impl true
